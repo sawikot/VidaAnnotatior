@@ -204,6 +204,22 @@ and database come back by themselves. When going back to an older version, the a
 restore the data as it was when that version was last used. The choice is written to `APP_VERSION` in
 `.env`, so a restart keeps it.
 
+**Old images are removed:** after a successful switch, the updater deletes the app's older images,
+keeping the new version, the one just left (so going back is quick) and any image a container still
+uses. Any other version can still be installed; it is downloaded again. Set `CLEAN_OLD_IMAGES=0` in the
+updater's environment to keep every image. Trainer images are not touched.
+
+**Updating the updater itself:** installing a version in the app replaces only the app container; the
+updater keeps running the image it was started from. To give it a newer updater (for example the image
+cleanup above, added in v1.9.1), run once in the install folder:
+
+```bash
+docker compose pull updater
+docker compose up -d updater
+```
+
+The app keeps running and no data is touched.
+
 ## Model training
 
 A project's annotations can train a model from the app (**Training** in the project menu). The work
