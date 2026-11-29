@@ -16,11 +16,12 @@ const OPEN_KEY = "slideSidebarOpen";
  */
 export function SlideSidebar({ projectId, currentId }: { projectId: number; currentId: number }) {
   const navigate = useNavigate();
-  const [open, setOpen] = useState(() => localStorage.getItem(OPEN_KEY) !== "0");
+  const [open, setOpen] = useState(() => localStorage.getItem(OPEN_KEY) === "1"); // hidden unless opened
   const [slides, setSlides] = useState<Slide[] | null>(null);
   const [query, setQuery] = useState("");
 
   useEffect(() => {
+    if (!open) return; // the list is only fetched once someone opens it
     let live = true;
     listSlides(projectId)
       .then((list) => live && setSlides(list))
@@ -28,7 +29,7 @@ export function SlideSidebar({ projectId, currentId }: { projectId: number; curr
     return () => {
       live = false;
     };
-  }, [projectId]);
+  }, [projectId, open]);
 
   const toggle = () => {
     localStorage.setItem(OPEN_KEY, open ? "0" : "1");
