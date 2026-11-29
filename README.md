@@ -204,6 +204,10 @@ and database come back by themselves. When going back to an older version, the a
 restore the data as it was when that version was last used. The choice is written to `APP_VERSION` in
 `.env`, so a restart keeps it.
 
+**Database backups:** each switch first copies the database to `data/backups/`. The newest 3 are
+kept; set `KEEP_BACKUPS` in the updater's environment to keep more. They share the disk with the
+database, so they are no substitute for copying `data/database/` elsewhere.
+
 **Old images are removed:** after a successful switch, the updater deletes the app's older images,
 keeping the new version, the one just left (so going back is quick) and any image a container still
 uses. Any other version can still be installed; it is downloaded again. Set `CLEAN_OLD_IMAGES=0` in the

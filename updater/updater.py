@@ -41,7 +41,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR", "/data"))
 SECRET_FILE = Path(os.environ.get("SECRET_FILE", "/run/vida/updater-secret"))
 ENV_FILE = Path(os.environ.get("ENV_FILE", "/config/.env"))  # the install's .env, so compose keeps the choice
 HEALTH_TIMEOUT = int(os.environ.get("HEALTH_TIMEOUT", "240"))
-KEEP_BACKUPS = int(os.environ.get("KEEP_BACKUPS", "20"))
+KEEP_BACKUPS = int(os.environ.get("KEEP_BACKUPS", "3"))
 # After a successful switch, delete the app's older images, keeping the new one and the one just left
 # (so going back is quick). Any other version can still be installed again: it is downloaded anew.
 CLEAN_OLD_IMAGES = os.environ.get("CLEAN_OLD_IMAGES", "1").strip().lower() not in ("0", "false", "no", "")
@@ -164,9 +164,10 @@ def backups() -> list[dict]:
     return found
 
 
-def backup_database(from_version: str | None, to_version: str) -> str | None:
+def backup_database(from_version: str | None, to_version: str, keep: str | None = None) -> str | None:
     """Copy the database (the app is stopped) into data/backups/<time>_<version>/. Slides are not
-    copied: no version changes them."""
+    copied: no version changes them. Only the newest KEEP_BACKUPS stay, plus `keep` (a backup about
+    to be restored, which must not be deleted first)."""
     if not (DB_DIR / "app.db").is_file():
         log("No database file to back up.")
         return None
@@ -179,6 +180,8 @@ def backup_database(from_version: str | None, to_version: str) -> str | None:
     meta = {"from_version": from_version, "to_version": to_version, "created_at": datetime.now(timezone.utc).isoformat()}
     (folder / "backup.json").write_text(json.dumps(meta, indent=2))
     for old in backups()[KEEP_BACKUPS:]:
+        if old["id"] == keep:
+            continue
         shutil.rmtree(BACKUP_DIR / old["id"], ignore_errors=True)
     log(f"Database backed up ({folder.name}).")
     return folder.name
@@ -285,7 +288,7 @@ def switch(version: str, restore_backup: str | None) -> None:
     state["state"] = "switching"
     log(f"Stopping version {old_version or '?'}...")
     old.stop(timeout=30)
-    safety = backup_database(old_version, version)
+    safety = backup_database(old_version, version, keep=restore_backup)
     name = old.name
     old.rename(f"{name}-previous-{int(time.time())}")
     new = None
