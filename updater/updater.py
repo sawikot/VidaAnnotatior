@@ -42,6 +42,9 @@ SECRET_FILE = Path(os.environ.get("SECRET_FILE", "/run/vida/updater-secret"))
 ENV_FILE = Path(os.environ.get("ENV_FILE", "/config/.env"))  # the install's .env, so compose keeps the choice
 HEALTH_TIMEOUT = int(os.environ.get("HEALTH_TIMEOUT", "240"))
 KEEP_BACKUPS = int(os.environ.get("KEEP_BACKUPS", "20"))
+# After a successful switch, delete the app's older images, keeping the new one and the one just left
+# (so going back is quick). Any other version can still be installed again: it is downloaded anew.
+CLEAN_OLD_IMAGES = os.environ.get("CLEAN_OLD_IMAGES", "1").strip().lower() not in ("0", "false", "no", "")
 
 DB_DIR = DATA_DIR / "database"
 DB_FILES = ("app.db", "app.db-wal", "app.db-shm")
@@ -304,9 +307,35 @@ def switch(version: str, restore_backup: str | None) -> None:
         old.start()
         raise RuntimeError(f"Version {version} did not start, so version {old_version or '?'} is running again. {e}") from e
 
+    previous_image = old.image.id
     old.remove()
     remember_version(version)
     log(f"Version {version} is running.")
+    if CLEAN_OLD_IMAGES:
+        clean_old_images(keep={new.image.id, previous_image})
+
+
+def clean_old_images(keep: set[str]) -> None:
+    """Delete this app's images other than `keep` that no container uses (the updater runs the same
+    image, so its own is kept too). Never fails the switch: a problem is only logged."""
+    try:
+        in_use = {c.image.id for c in client.containers.list(all=True)}
+        freed = 0
+        for img in client.images.list(name=IMAGE):
+            if img.id in keep or img.id in in_use:
+                continue
+            size = img.attrs.get("Size", 0)
+            try:
+                for ref in img.tags or [img.id]:  # by tag: an image with several tags will not go by id
+                    client.images.remove(ref, force=False)
+                freed += size
+                log(f"Removed old image {', '.join(img.tags) or img.short_id}.")
+            except APIError as e:
+                log(f"Kept image {', '.join(img.tags) or img.short_id}: {e.explanation}")
+        if freed:
+            log(f"Freed {freed / 1e9:.1f} GB of old images.")
+    except Exception as e:  # noqa: BLE001
+        log(f"Old images were not cleaned up: {e}")
 
 
 def run_switch(version: str, restore_backup: str | None) -> None:
