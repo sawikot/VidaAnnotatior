@@ -10,11 +10,14 @@ import {
   getSlide,
   labelPatches,
   listPatches,
+  listSlideAnnotations,
   NO_LABEL,
   patchPreviewUrl,
   type PatchSort,
 } from "../services/api";
 import { OTHER_PATCH_LABELS } from "../features/patches/labels";
+import { ThumbnailShapes } from "../features/patches/ThumbnailShapes";
+import { boxAnnotations, type BoxedAnnotation } from "../utils/boxedAnnotations";
 import { useUiStore } from "../stores/uiStore";
 import type { ConfigVersion, Patch, PatchStatus, Slide } from "../types/api";
 
@@ -58,6 +61,9 @@ export function PatchGalleryPage() {
   const [batchLabel, setBatchLabel] = useState("");
   const [applying, setApplying] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  // Every annotation of the slide (uploaded, drawn on the whole slide or in a patch), drawn over the thumbnails.
+  const [annotations, setAnnotations] = useState<BoxedAnnotation[]>([]);
+  const [showShapes, setShowShapes] = useState(true);
   const pushToast = useUiStore((s) => s.pushToast);
 
   useEffect(() => {
@@ -78,6 +84,18 @@ export function PatchGalleryPage() {
       setTotal(res.total);
     });
   }, [sid, filter, label, sort, page, pageSize, refresh]);
+
+  useEffect(() => {
+    let live = true;
+    listSlideAnnotations(sid, "all", { light: true, onPage: (soFar) => live && setAnnotations(boxAnnotations(soFar)) })
+      .then((all) => live && setAnnotations(boxAnnotations(all)))
+      .catch(() => live && setAnnotations([]));
+    return () => {
+      live = false;
+    };
+  }, [sid, refresh]);
+
+  const classColors = useMemo(() => new Map((config?.annotation_classes ?? []).map((c) => [c.id, c.color_hex])), [config]);
 
   useEffect(() => {
     getPatchLabelCounts(sid).then(setLabelCounts).catch(() => setLabelCounts([]));
@@ -171,6 +189,15 @@ export function PatchGalleryPage() {
               {total.toLocaleString()} Tiles
             </span>
           </div>
+          <div className="flex items-center gap-space-sm">
+          <button
+            onClick={() => setShowShapes((v) => !v)}
+            className="flex items-center gap-1 px-space-sm py-1 rounded bg-surface-container-low text-label-sm"
+            title="Draw the slide's annotations over the thumbnails"
+          >
+            <MaterialIcon name={showShapes ? "check_box" : "check_box_outline_blank"} className="!text-[16px]" />
+            Show annotations
+          </button>
           <div className="flex bg-surface-container-low rounded p-0.5">
             {(["compact", "standard", "large"] as const).map((d) => (
               <button
@@ -181,6 +208,7 @@ export function PatchGalleryPage() {
                 {d}
               </button>
             ))}
+          </div>
           </div>
         </div>
         <div className="flex items-center gap-space-sm flex-wrap">
@@ -293,6 +321,8 @@ export function PatchGalleryPage() {
               key={p.id}
               patch={p}
               slide={slide}
+              annotations={showShapes ? annotations : NONE}
+              colors={classColors}
               selecting={selecting}
               selected={selected.has(p.id)}
               onToggle={() => toggle(p.id)}
@@ -307,9 +337,13 @@ export function PatchGalleryPage() {
   );
 }
 
+const NONE: BoxedAnnotation[] = [];
+
 function PatchCard({
   patch,
   slide,
+  annotations,
+  colors,
   selecting,
   selected,
   onToggle,
@@ -317,6 +351,8 @@ function PatchCard({
 }: {
   patch: Patch;
   slide: Slide;
+  annotations: BoxedAnnotation[];
+  colors: Map<number, string>;
   selecting: boolean;
   selected: boolean;
   onToggle: () => void;
@@ -335,12 +371,10 @@ function PatchCard({
         </span>
       </div>
       <div className="relative aspect-square w-full bg-surface-dim overflow-hidden cursor-pointer" onClick={selecting ? onToggle : onOpen}>
-        <img
-          src={patchPreviewUrl(slide, patch)}
-          alt={`Patch ${patch.patch_index}`}
-          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-          loading="lazy"
-        />
+        <div className="absolute inset-0 group-hover:scale-105 transition-transform duration-300">
+          <img src={patchPreviewUrl(slide, patch)} alt={`Patch ${patch.patch_index}`} className="w-full h-full object-cover" loading="lazy" />
+          <ThumbnailShapes frame={patch} annotations={annotations} colors={colors} />
+        </div>
         <div className="absolute top-1.5 right-1.5">
           <StatusPill status={patch.status} />
         </div>
