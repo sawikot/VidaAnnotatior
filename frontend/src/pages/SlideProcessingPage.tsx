@@ -13,6 +13,7 @@ import type { AnnotationTool } from "../stores/annotationStore";
 import type { BrushChange } from "../utils/brush";
 import { detectTissue, generatePatches, getAnnotationArea, getConfig, getSlide, type AnnotationArea, type PatchArea } from "../services/api";
 import { ImportAnnotationsModal } from "../features/annotations/ImportAnnotationsModal";
+import { SlideAnnotationsOverlay } from "../features/annotations/SlideAnnotationsOverlay";
 import { TissueMaskOutline } from "../features/tissue/TissueMaskOutline";
 import { parseGridKey } from "../utils/gridKey";
 import { GridSwitcher } from "../features/grids/GridSwitcher";
@@ -52,6 +53,9 @@ export function SlideProcessingPage() {
   const [areaInfo, setAreaInfo] = useState<AnnotationArea | null>(null);
   const [askAnnotations, setAskAnnotations] = useState(false); // "no annotations yet": upload or draw some
   const [importOpen, setImportOpen] = useState(false);
+  // The annotations drawn over the slide while "Annotated area" is picked, so it shows where patches will go.
+  const [showAnnotations, setShowAnnotations] = useState(true);
+  const [annotationsRefresh, setAnnotationsRefresh] = useState(0);
   // Sent here from the workspace's "Tissue area only": stay on tissue, and go back there once patches exist.
   const [searchParams] = useSearchParams();
   const askedTissue = searchParams.get("area") === "tissue";
@@ -400,6 +404,19 @@ export function SlideProcessingPage() {
             {mode === "mask" && slide.tissue_mask_path && !wholeSlide && (
               <TissueMaskOutline slideId={sid} refreshKey={maskCacheBust} opacity={maskOpacity} />
             )}
+            {patchArea === "annotations" && slide.width_l0 && slide.height_l0 && (
+              <SlideAnnotationsOverlay
+                slideId={sid}
+                width={slide.width_l0}
+                height={slide.height_l0}
+                bbox={bbox}
+                scale={scale}
+                classes={config?.annotation_classes ?? []}
+                classIds={areaClasses}
+                refreshKey={annotationsRefresh}
+                visible={showAnnotations}
+              />
+            )}
             {mode === "grid" && <PatchGridOverlay slideId={sid} bbox={bbox} refreshKey={gridRefresh} />}
             {slide.width_l0 && slide.height_l0 && !wholeSlide && (
               <ShapeLayer
@@ -453,6 +470,8 @@ export function SlideProcessingPage() {
                 void handleGeneratePatches(true, ids); // the same grid again: updated in place, nothing to confirm
               }}
               onUpload={() => setImportOpen(true)}
+              showAnnotations={showAnnotations}
+              onShowAnnotations={setShowAnnotations}
             />
           ) : wholeSlide ? (
             <div className="bg-[#0b1329] rounded p-space-md flex flex-col gap-space-sm">
@@ -684,6 +703,7 @@ export function SlideProcessingPage() {
           setImportOpen(false);
           if (result.classes_created?.length) refresh(); // new classes to choose from
           loadAreaInfo();
+          setAnnotationsRefresh((n) => n + 1);
           pushToast("Annotations uploaded. Click Generate Coords to cut patches around them.", "success");
         }}
       />
@@ -767,6 +787,8 @@ function AnnotationAreaPanel({
   busy,
   onRegenerate,
   onUpload,
+  showAnnotations,
+  onShowAnnotations,
 }: {
   info: AnnotationArea | null;
   classes: ConfigVersion["annotation_classes"];
@@ -775,6 +797,8 @@ function AnnotationAreaPanel({
   busy: boolean;
   onRegenerate: () => void;
   onUpload: () => void;
+  showAnnotations: boolean;
+  onShowAnnotations: (on: boolean) => void;
 }) {
   const countOf = (id: number | null) => info?.classes.find((c) => c.class_id === id)?.count ?? 0;
   const unlabeled = countOf(null);
@@ -805,6 +829,12 @@ function AnnotationAreaPanel({
             </span>
           )}
         </div>
+        {!!info?.annotation_count && (
+          <label className="flex items-center gap-space-sm text-body-sm cursor-pointer">
+            <input type="checkbox" checked={showAnnotations} onChange={(e) => onShowAnnotations(e.target.checked)} />
+            Show them on the slide
+          </label>
+        )}
         <Button variant="secondary" icon="upload_file" onClick={onUpload} disabled={busy}>
           Upload annotations
         </Button>
