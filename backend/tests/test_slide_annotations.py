@@ -157,7 +157,9 @@ def test_creating_a_slide_annotation_stores_only_level0_and_touches_no_patch(gri
     body = res.json()
     assert body["patch_id"] is None and body["coordinates_patch_local"] == [] and body["coordinates_level0"] == [list(map(float, p)) for p in square]
     assert body["notes"] == "whole-slide outline"
-    assert all(p["status"] == "unannotated" for p in client.get(f"/api/slides/{slide_id}/patches?limit=100").json()["items"])
+    # Stored in no patch, but the patch it lies in counts as annotated (see slide_annotation_reach.py).
+    status = {(p["x"], p["y"]): p["status"] for p in client.get(f"/api/slides/{slide_id}/patches?limit=100").json()["items"]}
+    assert status.pop((0, 0)) == "annotated" and all(s == "unannotated" for s in status.values())
 
 
 @pytest.mark.parametrize(

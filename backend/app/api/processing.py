@@ -35,6 +35,7 @@ from app.schemas.slide import (
 from app.services import reader_cache
 from app.services.geometry import validate_shape
 from app.services.patch_generator import generate_patch_grid
+from app.services.slide_annotation_reach import mark_patches_reached_by_slide_annotations
 from app.services.patch_grid import GridSpec, forget_grid, grid_key_of, make_grid_default, remember_grid, remove_grid, saved_grid_keys
 from app.services.tissue_detector import get_detector
 from app.services.tissue_mask import DETECTION_MAX_SIZE, auto_mask_path, load_mask, mask_outline, rebuild_slide_mask, save_mask
@@ -254,6 +255,9 @@ def cut_grid(db: Session, slide: Slide, config: ProjectConfigVersion, spec: Grid
     slide.active_config_version_id = config.id
     slide.active_grid_key = key
     slide.status = "patches_generated" if slide.status in ("imported", "tissue_detected", "patches_generated") else slide.status
+    # An uploaded (whole-slide) annotation belongs to no patch: mark the new patches it covers as annotated.
+    db.flush()
+    mark_patches_reached_by_slide_annotations(db, slide)
 
     return GeneratePatchesResponse(
         replaced_grids=replaced["grids"],
@@ -319,10 +323,9 @@ def list_grids(slide: Slide = Depends(get_slide_or_404), db: Session = Depends(g
         .group_by(Patch.grid_key)
         .all()
     )
-    annotated = dict(
-        db.query(Patch.grid_key, func.count(func.distinct(Patch.id)))
-        .join(GeometryAnnotation, GeometryAnnotation.patch_id == Patch.id)
-        .filter(Patch.slide_id == slide.id, Patch.config_version_id == config.id)
+    annotated = dict(  # by status: a patch an uploaded whole-slide annotation covers counts too
+        db.query(Patch.grid_key, func.count(Patch.id))
+        .filter(Patch.slide_id == slide.id, Patch.config_version_id == config.id, Patch.status.in_(["annotated", "reviewed"]))
         .group_by(Patch.grid_key)
         .all()
     )
@@ -401,14 +404,23 @@ def list_project_grids(view: tuple[Session, Project] = Depends(project_view)):
             .group_by(Patch.grid_key)
         ):
             per_grid[key] = {"slide_count": slides_n, "patch_count": patches_n, "annotated_patch_count": 0, "annotation_count": 0}
-        for key, annotated_n, anns_n in (
-            db.query(Patch.grid_key, func.count(func.distinct(Patch.id)), func.count(GeometryAnnotation.id))
+        for key, anns_n in (
+            db.query(Patch.grid_key, func.count(GeometryAnnotation.id))
             .join(GeometryAnnotation, GeometryAnnotation.patch_id == Patch.id)
             .filter(Patch.slide_id.in_(slide_ids))
             .group_by(Patch.grid_key)
         ):
             if key in per_grid:
-                per_grid[key].update(annotated_patch_count=annotated_n, annotation_count=anns_n)
+                per_grid[key].update(annotation_count=anns_n)
+        # By status, like the project's own count: a patch an uploaded whole-slide annotation covers is
+        # annotated too, though no annotation is stored in it.
+        for key, annotated_n in (
+            db.query(Patch.grid_key, func.count(Patch.id))
+            .filter(Patch.slide_id.in_(slide_ids), Patch.status.in_(["annotated", "reviewed"]))
+            .group_by(Patch.grid_key)
+        ):
+            if key in per_grid:
+                per_grid[key].update(annotated_patch_count=annotated_n)
     default_key = grid_key_of(config)
     out = []
     for key in sorted(set(k for k in per_grid if k) | set(saved_grid_keys(config)) | {default_key}, key=lambda k: (k != default_key, k)):

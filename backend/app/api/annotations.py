@@ -32,6 +32,7 @@ from app.schemas.annotation import (
 from app.api.access import current_user
 from app.models.user import User
 from app.services import dataset_formats
+from app.services.slide_annotation_reach import mark_patches_reached_by_slide_annotations
 from app.services.annotation_import import FORMAT_NAMES, ImportFormatError, parse_annotation_file, shape_bounds
 from app.services.config_versioning import add_class
 from app.services.patch_grid import GridSpec
@@ -127,6 +128,8 @@ def create_slide_annotation(
         flagged=payload.flagged,
     )
     db.add(annotation)
+    db.flush()
+    mark_patches_reached_by_slide_annotations(db, slide)
     db.commit()
     db.refresh(annotation)
     return annotation
@@ -495,6 +498,8 @@ def import_entries(
             counts["on_slide"] += 1
 
     db.flush()
+    if counts["on_slide"]:
+        mark_patches_reached_by_slide_annotations(db, slide)
     return counts
 
 
@@ -636,6 +641,8 @@ def update_annotation(
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
             _require_inside_slide(db.get(Slide, annotation.slide_id), changes["coordinates_level0"])
             annotation.coordinates_level0 = changes["coordinates_level0"]
+            db.flush()
+            mark_patches_reached_by_slide_annotations(db, db.get(Slide, annotation.slide_id))  # moved onto new patches
         changes.pop("coordinates_level0", None)
         changes.pop("coordinates_patch_local", None)
     elif changes.get("coordinates_level0") is not None and changes.get("coordinates_patch_local") is None:
