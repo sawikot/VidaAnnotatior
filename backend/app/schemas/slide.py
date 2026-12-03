@@ -140,6 +140,9 @@ class GridSpecIn(BaseModel):
     min_tissue_fraction: float = Field(default=0.5, ge=0, le=1)
     include_edge_patches: bool = False
     allow_partial_patches: bool = False
+    # Cut around the slide's annotations (of these classes; empty: all) instead of its tissue.
+    annotation_area: bool = False
+    area_class_ids: list[int] = Field(default_factory=list)
 
 
 class GridOut(BaseModel):
@@ -199,6 +202,27 @@ class GeneratePatchesRequest(BaseModel):
     # True: cover the whole slide (every patch up to its edges, whatever the tissue; needs no tissue
     # detection). False: only the tissue, by the configuration's threshold. None: as the grid is.
     whole_slide: bool | None = None
+    # Which part of the slide to cut, in place of `whole_slide`: the tissue, all of it, or around its
+    # annotations ("annotations", of `area_class_ids` -- none or empty: every annotation).
+    area: Literal["tissue", "whole", "annotations"] | None = None
+    area_class_ids: list[int] | None = None
+
+
+class AnnotationClassCount(BaseModel):
+    class_id: int | None
+    count: int
+
+
+class AnnotationAreaOut(BaseModel):
+    annotation_count: int
+    classes: list[AnnotationClassCount]
+    # The slide's patches were cut around its annotations (of `class_ids`; empty: all) ...
+    active: bool = False
+    class_ids: list[int] = Field(default_factory=list)
+    # ... and since then: places an annotation now reaches without a patch, patches none reaches any more.
+    missing: int = 0
+    removable: int = 0
+    stale: bool = False
 
 
 class GeneratePatchesResponse(BaseModel):

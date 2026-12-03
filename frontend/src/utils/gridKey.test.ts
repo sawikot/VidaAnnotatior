@@ -32,4 +32,12 @@ describe("parseGridKey", () => {
     expect(parseGridKey(gridKey({ ...g, target_magnification: null, min_tissue_fraction: 0 }))).toMatchObject({ target_magnification: null, min_tissue_fraction: 0 });
     expect(parseGridKey("image")).toBeNull();
   });
+
+  it("reads back an annotated-area grid, with or without a class choice (as the server writes it)", () => {
+    const g = { patch_width: 512, patch_height: 512, stride_x: 512, stride_y: 512, target_magnification: 20, min_tissue_fraction: 0, include_edge_patches: true, allow_partial_patches: false };
+    expect(gridKey({ ...g, annotation_area: true, area_class_ids: [7, 3] })).toBe("512x512_s512x512_m20_t0_e_a3-7");
+    expect(parseGridKey("512x512_s512x512_m20_t0_e_a3-7")).toEqual({ ...g, annotation_area: true, area_class_ids: [3, 7] });
+    expect(parseGridKey("512x512_s512x512_m20_t0_e_a")).toEqual({ ...g, annotation_area: true, area_class_ids: [] });
+    expect(gridLabel({ ...g, annotation_area: true, area_class_ids: [] })).toBe("512 px, stride 512, 20x, annotated area");
+  });
 });

@@ -6,6 +6,8 @@ annotation also lives in Level-0 pixels. Each patch records the key of the grid 
 shows and exports the patches of its *active* grid.
 
 The key is a short readable string that identifies a grid exactly, e.g. ``2048x2048_s1024x1024_m40_t0.04``.
+A grid cut around the slide's annotations instead of its tissue ends in ``_a`` (every class) or
+``_a3-7`` (only classes 3 and 7).
 """
 from __future__ import annotations
 
@@ -15,7 +17,7 @@ from dataclasses import asdict, dataclass, replace
 IMAGE_GRID_KEY = "image"  # image projects: every image is one whole-image patch
 
 _KEY = re.compile(
-    r"^(?P<pw>\d+)x(?P<ph>\d+)_s(?P<sx>\d+)x(?P<sy>\d+)_m(?P<mag>[0-9.]+|auto)_t(?P<t>[0-9.]+)(?P<edge>_e)?(?P<partial>_p)?$"
+    r"^(?P<pw>\d+)x(?P<ph>\d+)_s(?P<sx>\d+)x(?P<sy>\d+)_m(?P<mag>[0-9.]+|auto)_t(?P<t>[0-9.]+)(?P<edge>_e)?(?P<partial>_p)?(?P<area>_a(?P<classes>\d+(?:-\d+)*)?)?$"
 )
 
 
@@ -29,6 +31,14 @@ class GridSpec:
     min_tissue_fraction: float
     include_edge_patches: bool = False
     allow_partial_patches: bool = False
+    # Cut around the slide's annotations: only patches an annotation touches, tissue or not.
+    annotation_area: bool = False
+    # Which classes' annotations count (empty: every annotation, unlabeled ones too).
+    area_class_ids: tuple[int, ...] = ()
+
+    def __post_init__(self) -> None:
+        ids = tuple(sorted({int(i) for i in self.area_class_ids or ()})) if self.annotation_area else ()
+        object.__setattr__(self, "area_class_ids", ids)
 
     @classmethod
     def from_config(cls, config) -> "GridSpec":  # noqa: ANN001 - a ProjectConfigVersion or anything shaped like one
@@ -58,6 +68,8 @@ class GridSpec:
             min_tissue_fraction=float(m["t"]),
             include_edge_patches=bool(m["edge"]),
             allow_partial_patches=bool(m["partial"]),
+            annotation_area=bool(m["area"]),
+            area_class_ids=tuple(int(i) for i in m["classes"].split("-")) if m["classes"] else (),
         )
 
     @property
@@ -67,6 +79,7 @@ class GridSpec:
             f"{self.patch_width}x{self.patch_height}_s{self.stride_x}x{self.stride_y}_m{mag}_t{self.min_tissue_fraction:g}"
             + ("_e" if self.include_edge_patches else "")
             + ("_p" if self.allow_partial_patches else "")
+            + (("_a" + "-".join(str(i) for i in self.area_class_ids)) if self.annotation_area else "")
         )
 
     @property
@@ -74,21 +87,37 @@ class GridSpec:
         size = f"{self.patch_width}" if self.patch_width == self.patch_height else f"{self.patch_width}x{self.patch_height}"
         stride = f"{self.stride_x}" if self.stride_x == self.stride_y else f"{self.stride_x}x{self.stride_y}"
         mag = f"{self.target_magnification:g}x" if self.target_magnification else "default magnification"
-        area = "whole slide" if self.whole_slide else f"tissue >= {self.min_tissue_fraction:.0%}"
+        if self.annotation_area:
+            area = "annotated area" + (" (some classes)" if self.area_class_ids else "")
+        else:
+            area = "whole slide" if self.whole_slide else f"tissue >= {self.min_tissue_fraction:.0%}"
         return f"{size} px, stride {stride}, {mag}, {area}"
 
     @property
     def whole_slide(self) -> bool:
         """No tissue threshold: every patch of the slide is kept, glass included."""
-        return self.min_tissue_fraction <= 0
+        return self.min_tissue_fraction <= 0 and not self.annotation_area
+
+    @property
+    def needs_tissue(self) -> bool:
+        """Whether cutting this grid needs the slide's tissue (detected or drawn)."""
+        return not self.whole_slide and not self.annotation_area
 
     def over_whole_slide(self) -> "GridSpec":
         """The same patch size covering the whole slide, up to its edges, whatever the tissue."""
-        return replace(self, min_tissue_fraction=0.0, include_edge_patches=True)
+        return replace(self, min_tissue_fraction=0.0, include_edge_patches=True, annotation_area=False)
+
+    def over_annotations(self, class_ids=None) -> "GridSpec":  # noqa: ANN001
+        """The same patch size around the slide's annotations (of `class_ids`; none or empty: all of them),
+        up to the slide's edges, whatever the tissue. Without `class_ids` a grid already cut this way keeps its classes."""
+        ids = tuple(class_ids) if class_ids is not None else (self.area_class_ids if self.annotation_area else ())
+        return replace(self, min_tissue_fraction=0.0, include_edge_patches=True, annotation_area=True, area_class_ids=ids)
 
     def over_tissue(self, config) -> "GridSpec":  # noqa: ANN001 - a ProjectConfigVersion
         """The same patch size over the tissue only: a whole-slide grid takes the configuration's
         threshold (or 50% when that is none either)."""
+        if self.annotation_area:
+            return replace(self, annotation_area=False).over_tissue(config)
         if not self.whole_slide:
             return self
         own = GridSpec.from_config(config)
@@ -98,7 +127,9 @@ class GridSpec:
     target_level = None
 
     def as_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(self)
+        d["area_class_ids"] = list(self.area_class_ids)
+        return d
 
 
 def grid_key_of(config) -> str:  # noqa: ANN001

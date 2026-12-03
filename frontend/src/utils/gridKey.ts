@@ -7,13 +7,14 @@ export function gridKey(g: GridSpec): string {
   return (
     `${g.patch_width}x${g.patch_height}_s${g.stride_x}x${g.stride_y}_m${mag}_t${num(g.min_tissue_fraction)}` +
     (g.include_edge_patches ? "_e" : "") +
-    (g.allow_partial_patches ? "_p" : "")
+    (g.allow_partial_patches ? "_p" : "") +
+    (g.annotation_area ? `_a${[...new Set(g.area_class_ids ?? [])].sort((a, b) => a - b).join("-")}` : "")
   );
 }
 
 /** The grid a key stands for (the inverse of `gridKey`, as GridSpec.from_key on the server), or null. */
 export function parseGridKey(key: string): GridSpec | null {
-  const m = /^(\d+)x(\d+)_s(\d+)x(\d+)_m([0-9.]+|auto)_t([0-9.]+)(_e)?(_p)?$/.exec(key);
+  const m = /^(\d+)x(\d+)_s(\d+)x(\d+)_m([0-9.]+|auto)_t([0-9.]+)(_e)?(_p)?(_a(\d+(?:-\d+)*)?)?$/.exec(key);
   if (!m) return null;
   return {
     patch_width: Number(m[1]),
@@ -24,6 +25,7 @@ export function parseGridKey(key: string): GridSpec | null {
     min_tissue_fraction: Number(m[6]),
     include_edge_patches: !!m[7],
     allow_partial_patches: !!m[8],
+    ...(m[9] ? { annotation_area: true, area_class_ids: m[10] ? m[10].split("-").map(Number) : [] } : {}),
   };
 }
 
@@ -32,7 +34,11 @@ export function gridLabel(g: GridSpec): string {
   const size = g.patch_width === g.patch_height ? `${g.patch_width}` : `${g.patch_width}x${g.patch_height}`;
   const stride = g.stride_x === g.stride_y ? `${g.stride_x}` : `${g.stride_x}x${g.stride_y}`;
   const mag = g.target_magnification ? `${g.target_magnification}x` : "default magnification";
-  const area = g.min_tissue_fraction <= 0 ? "whole slide" : `tissue >= ${Math.round(g.min_tissue_fraction * 100)}%`;
+  const area = g.annotation_area
+    ? `annotated area${g.area_class_ids?.length ? " (some classes)" : ""}`
+    : g.min_tissue_fraction <= 0
+      ? "whole slide"
+      : `tissue >= ${Math.round(g.min_tissue_fraction * 100)}%`;
   return `${size} px, stride ${stride}, ${mag}, ${area}`;
 }
 

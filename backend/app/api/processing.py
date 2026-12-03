@@ -24,6 +24,7 @@ from app.schemas.slide import (
     GridOut,
     AddProjectGridOut,
     AddProjectGridRequest,
+    AnnotationAreaOut,
     GridRemovalOut,
     ProjectGridOut,
     SetActiveGridRequest,
@@ -35,7 +36,7 @@ from app.schemas.slide import (
 from app.services import reader_cache
 from app.services.geometry import validate_shape
 from app.services.patch_generator import generate_patch_grid
-from app.services.slide_annotation_reach import mark_patches_reached_by_slide_annotations
+from app.services.slide_annotation_reach import area_annotations, area_status, mark_patches_reached_by_slide_annotations, touched
 from app.services.patch_grid import GridSpec, forget_grid, grid_key_of, make_grid_default, remember_grid, remove_grid, saved_grid_keys
 from app.services.tissue_detector import get_detector
 from app.services.tissue_mask import DETECTION_MAX_SIZE, auto_mask_path, load_mask, mask_outline, rebuild_slide_mask, save_mask
@@ -144,6 +145,10 @@ def get_tissue_mask_outline(slide: Slide = Depends(get_slide_or_404)):
     return Response(content=json.dumps({"rings": rings}, separators=(",", ":")), media_type="application/json")
 
 
+NO_AREA_ANNOTATIONS = "This slide has no annotations yet. Upload an annotation file or draw annotations first."
+NO_AREA_ANNOTATIONS_OF_CLASSES = "This slide has no annotations of the chosen classes. Pick other classes, or upload or draw annotations first."
+
+
 class GridCutError(Exception):
     def __init__(self, status: int, detail: str):
         super().__init__(detail)
@@ -179,7 +184,17 @@ def cut_grid(db: Session, slide: Slide, config: ProjectConfigVersion, spec: Grid
             "Zero patches were generated. Check patch/stride size against slide dimensions.",
         )
 
-    kept = [c for c in candidates if c.kept]
+    if spec.annotation_area:
+        # Around the annotations: every patch one of them touches, tissue or not.
+        annotations = area_annotations(db, slide, config.id, spec.area_class_ids)
+        if not annotations:
+            raise GridCutError(422, NO_AREA_ANNOTATIONS if not spec.area_class_ids else NO_AREA_ANNOTATIONS_OF_CLASSES)
+        reached = touched(annotations, [(c.x, c.y, c.width_l0, c.height_l0) for c in candidates])
+        kept = [c for i, c in enumerate(candidates) if i in reached]
+        if not kept:
+            raise GridCutError(422, "None of the slide's annotations lies where a patch of this size can be cut.")
+    else:
+        kept = [c for c in candidates if c.kept]
     if not kept:
         raise GridCutError(
             422,
@@ -296,17 +311,50 @@ def generate_patches(
                 spec = GridSpec.from_key(slide.active_grid_key)
             except ValueError:
                 pass  # not a patch grid key (an image project's whole image)
-    if payload.whole_slide is True:
+    area = payload.area or {True: "whole", False: "tissue"}.get(payload.whole_slide)
+    if area == "annotations":
+        spec = spec.over_annotations(payload.area_class_ids)
+    elif area == "whole":
         spec = spec.over_whole_slide()
-    elif payload.whole_slide is False:
+    elif area == "tissue":
         spec = spec.over_tissue(config)
     try:
         result = cut_grid(db, slide, config, spec)
     except GridCutError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
-    make_grid_default(config, spec)  # the size picked for a slide becomes the project's
+    # The size picked for a slide becomes the project's (an annotated area is the slide's own choice:
+    # the project keeps its tissue or whole-slide area).
+    make_grid_default(config, spec.over_tissue(config) if spec.annotation_area else spec)
     db.commit()
     return result
+
+
+@router.get("/slides/{slide_id}/annotation-area", response_model=AnnotationAreaOut)
+def get_annotation_area(slide: Slide = Depends(get_slide_or_404), db: Session = Depends(get_db)):
+    """What Generate Coords' "Annotated area" would work from: the slide's annotations by class, and --
+    when its patches were cut that way -- whether the annotations changed since (patch places an
+    annotation now reaches without a patch, and patches none reaches any more)."""
+    rows = (
+        db.query(GeometryAnnotation.class_id, func.count(GeometryAnnotation.id))
+        .filter(GeometryAnnotation.slide_id == slide.id, GeometryAnnotation.config_version_id == slide.active_config_version_id)
+        .group_by(GeometryAnnotation.class_id)
+        .all()
+    )
+    out = AnnotationAreaOut(annotation_count=sum(n for _, n in rows), classes=[{"class_id": c, "count": n} for c, n in rows])
+    try:
+        spec = GridSpec.from_key(slide.active_grid_key) if slide.active_grid_key else None
+    except ValueError:
+        spec = None
+    if spec is None or not spec.annotation_area:
+        return out
+    out.active, out.class_ids = True, list(spec.area_class_ids)
+    try:
+        meta = reader_cache.get_reader_for_slide(slide).get_metadata()
+    except FileNotFoundError:
+        return out
+    status = area_status(db, slide, spec, generate_patch_grid(meta, spec, None, None))
+    out.missing, out.removable, out.stale = status["missing"], status["removable"], status["stale"]
+    return out
 
 
 @router.get("/slides/{slide_id}/grids", response_model=list[GridOut])
@@ -464,7 +512,7 @@ def add_project_grid(payload: AddProjectGridRequest, project: Project = Depends(
         reason = None
         if slide.status == "error" or not slide.width_l0:
             reason = "the slide could not be read"
-        elif not slide.tissue_mask_path and not spec.whole_slide:
+        elif not slide.tissue_mask_path and spec.needs_tissue:
             reason = "no tissue found yet (detect or draw it on Slide Processing)"
         if reason is None:
             try:

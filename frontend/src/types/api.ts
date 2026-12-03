@@ -23,6 +23,9 @@ export interface GridSpec {
   min_tissue_fraction: number;
   include_edge_patches: boolean;
   allow_partial_patches: boolean;
+  /** Cut around the slide's annotations (of `area_class_ids`; empty: all) instead of its tissue. */
+  annotation_area?: boolean;
+  area_class_ids?: number[];
 }
 
 /** A grid a slide has (or its configuration's own grid, which it may not have generated yet). */

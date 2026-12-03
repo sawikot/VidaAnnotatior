@@ -338,7 +338,29 @@ export const detectTissue = (
 /** Without `grid` the slide is re-cut at the patch size it is on (the project's for a slide with none).
  * `wholeSlide`: true -- the entire slide up to its edges, whatever the tissue (no tissue detection needed);
  * false -- only the tissue; left out -- as the grid is. */
-export const generatePatches = (slideId: number, configVersionId: number, grid?: GridSpec, wholeSlide?: boolean) =>
+/** What Generate Coords' "Annotated area" works from, and whether the annotations changed since patches were cut that way. */
+export interface AnnotationArea {
+  annotation_count: number;
+  classes: { class_id: number | null; count: number }[];
+  /** The slide's patches were cut around its annotations (of `class_ids`; empty: all). */
+  active: boolean;
+  class_ids: number[];
+  /** Since then: places an annotation now reaches without a patch, and patches none reaches any more. */
+  missing: number;
+  removable: number;
+  stale: boolean;
+}
+export const getAnnotationArea = (slideId: number) => request<AnnotationArea>(`/slides/${slideId}/annotation-area`);
+
+export type PatchArea = "tissue" | "whole" | "annotations";
+
+export const generatePatches = (
+  slideId: number,
+  configVersionId: number,
+  grid?: GridSpec,
+  wholeSlide?: boolean,
+  area?: { area: PatchArea; classIds?: number[] },
+) =>
   request<{
     total_candidates: number;
     kept: number;
@@ -352,7 +374,12 @@ export const generatePatches = (slideId: number, configVersionId: number, grid?:
     annotations_moved_to_slide: number;
   }>(`/slides/${slideId}/generate-patches`, {
     method: "POST",
-    body: JSON.stringify({ config_version_id: configVersionId, ...(grid ? { grid } : {}), ...(wholeSlide !== undefined ? { whole_slide: wholeSlide } : {}) }),
+    body: JSON.stringify({
+      config_version_id: configVersionId,
+      ...(grid ? { grid } : {}),
+      ...(wholeSlide !== undefined ? { whole_slide: wholeSlide } : {}),
+      ...(area ? { area: area.area, ...(area.classIds ? { area_class_ids: area.classIds } : {}) } : {}),
+    }),
   });
 
 // ---- Images (image projects) ----

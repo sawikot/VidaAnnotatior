@@ -11,7 +11,8 @@ import { REGION_CLASSES, REGION_TOOLS, classIdOf } from "../features/tissue/regi
 import { useTissueRegions } from "../features/tissue/useTissueRegions";
 import type { AnnotationTool } from "../stores/annotationStore";
 import type { BrushChange } from "../utils/brush";
-import { detectTissue, generatePatches, getConfig, getSlide } from "../services/api";
+import { detectTissue, generatePatches, getAnnotationArea, getConfig, getSlide, type AnnotationArea, type PatchArea } from "../services/api";
+import { ImportAnnotationsModal } from "../features/annotations/ImportAnnotationsModal";
 import { TissueMaskOutline } from "../features/tissue/TissueMaskOutline";
 import { parseGridKey } from "../utils/gridKey";
 import { GridSwitcher } from "../features/grids/GridSwitcher";
@@ -44,20 +45,37 @@ export function SlideProcessingPage() {
   const [bbox, setBbox] = useState<ViewportBbox | null>(null);
   const [busy, setBusy] = useState(false);
   const [gridRefresh, setGridRefresh] = useState(0);
-  // Which part of the slide Generate Coords cuts: the tissue (by the configuration's threshold) or all of it.
-  const [patchArea, setPatchArea] = useState<"tissue" | "whole">("tissue");
+  // Which part of the slide Generate Coords cuts: the tissue (by the configuration's threshold), all of it,
+  // or around its annotations (uploaded or drawn; of the chosen classes, none chosen: all).
+  const [patchArea, setPatchArea] = useState<PatchArea>("tissue");
+  const [areaClasses, setAreaClasses] = useState<number[]>([]);
+  const [areaInfo, setAreaInfo] = useState<AnnotationArea | null>(null);
+  const [askAnnotations, setAskAnnotations] = useState(false); // "no annotations yet": upload or draw some
+  const [importOpen, setImportOpen] = useState(false);
   // Sent here from the workspace's "Tissue area only": stay on tissue, and go back there once patches exist.
   const [searchParams] = useSearchParams();
   const askedTissue = searchParams.get("area") === "tissue";
   const returnToWorkspace = searchParams.get("return") === "workspace";
-  // Start from what the slide's current patches cover (a whole-slide grid has no tissue threshold: "_t0").
+  // Start from what the slide's current patches cover (a whole-slide grid has no tissue threshold: "_t0";
+  // one cut around the annotations ends in "_a", with the classes it used).
   useEffect(() => {
-    if (slide?.active_grid_key && !askedTissue) setPatchArea(/_t0(_|$)/.test(slide.active_grid_key) ? "whole" : "tissue");
+    const key = slide?.active_grid_key;
+    if (!key || askedTissue) return;
+    const current = parseGridKey(key);
+    if (current?.annotation_area) {
+      setPatchArea("annotations");
+      setAreaClasses(current.area_class_ids ?? []);
+    } else setPatchArea(/_t0(_|$)/.test(key) ? "whole" : "tissue");
   }, [slide?.active_grid_key, askedTissue]);
+  // The annotations the "Annotated area" works from, and whether they changed since patches were cut around them.
+  function loadAreaInfo() {
+    getAnnotationArea(sid).then(setAreaInfo).catch(() => setAreaInfo(null));
+  }
+  useEffect(loadAreaInfo, [sid, slide?.active_grid_key, gridRefresh]);
   const [confirmReplace, setConfirmReplace] = useState(false);
-  // Whole slide: tissue plays no part, so its outline, its drawing tools and its settings are put away
-  // (kept as they are, for when Tissue only is picked again).
-  const wholeSlide = patchArea === "whole";
+  // Whole slide or annotated area: tissue plays no part, so its outline, its drawing tools and its settings
+  // are put away (kept as they are, for when Tissue only is picked again).
+  const wholeSlide = patchArea !== "tissue";
   const wholeSlideRef = useRef(wholeSlide);
   wholeSlideRef.current = wholeSlide;
   useEffect(() => {
@@ -204,10 +222,20 @@ export function SlideProcessingPage() {
     }
   }
 
-  async function handleGeneratePatches(confirmed = false) {
+  async function handleGeneratePatches(confirmed = false, classIds = areaClasses) {
     if (!slide?.active_config_version_id) {
       pushToast("This slide has no configuration", "error");
       return;
+    }
+    if (patchArea === "annotations") {
+      // Checked afresh: the annotations may have changed in the workspace since this page loaded.
+      const info = await getAnnotationArea(sid).catch(() => null);
+      if (info) setAreaInfo(info);
+      const usable = info?.classes.filter((c) => !classIds.length || (c.class_id != null && classIds.includes(c.class_id))) ?? [];
+      if (info && usable.reduce((n, c) => n + c.count, 0) === 0) {
+        setAskAnnotations(true);
+        return;
+      }
     }
     if (!confirmed && slide.active_grid_key) {
       setConfirmReplace(true); // the slide has patches: generating replaces them
@@ -216,11 +244,16 @@ export function SlideProcessingPage() {
     setConfirmReplace(false);
     setBusy(true);
     try {
-      const res = await generatePatches(sid, slide.active_config_version_id, undefined, patchArea === "whole");
+      const res =
+        patchArea === "annotations"
+          ? await generatePatches(sid, slide.active_config_version_id, undefined, undefined, { area: "annotations", classIds })
+          : await generatePatches(sid, slide.active_config_version_id, undefined, patchArea === "whole");
       pushToast(
         (patchArea === "whole"
           ? `Generated ${res.kept} patches over the whole slide`
-          : `Generated ${res.kept} patches (${res.excluded} excluded by tissue threshold)`) +
+          : patchArea === "annotations"
+            ? `Generated ${res.kept} patches around the annotations`
+            : `Generated ${res.kept} patches (${res.excluded} excluded by tissue threshold)`) +
           (res.replaced_grids ? `; replaced ${res.replaced_patches} earlier patches` : "") +
           (res.annotations_moved_to_slide ? `, ${res.annotations_moved_to_slide} annotations kept on the whole slide` : ""),
         "success",
@@ -287,12 +320,13 @@ export function SlideProcessingPage() {
           <select
             className="h-8 rounded bg-[#1e293b] text-white text-label-md px-space-sm border border-[#334155]"
             value={patchArea}
-            onChange={(e) => setPatchArea(e.target.value as "tissue" | "whole")}
+            onChange={(e) => setPatchArea(e.target.value as PatchArea)}
             aria-label="Patch area"
             title="Which part of the slide Generate Coords cuts into patches"
           >
             <option value="tissue">Tissue only</option>
             <option value="whole">Whole slide</option>
+            <option value="annotations">Annotated area</option>
           </select>
           <Button
             variant="secondary"
@@ -302,7 +336,9 @@ export function SlideProcessingPage() {
             title={
               patchArea === "whole"
                 ? "Cut the entire slide into patches, glass included (no tissue detection needed)"
-                : "Cut the detected tissue into patches"
+                : patchArea === "annotations"
+                  ? "Cut patches only where the slide's annotations are (uploaded or drawn)"
+                  : "Cut the detected tissue into patches"
             }
           >
             Generate Coords
@@ -404,7 +440,21 @@ export function SlideProcessingPage() {
         </div>
 
         <div className="w-96 bg-[#0f172a] border-l border-[#1e293b] p-space-md flex flex-col gap-space-md overflow-y-auto">
-          {wholeSlide ? (
+          {patchArea === "annotations" ? (
+            <AnnotationAreaPanel
+              info={areaInfo}
+              classes={config?.annotation_classes ?? []}
+              chosen={areaClasses}
+              onChoose={setAreaClasses}
+              busy={busy}
+              onRegenerate={() => {
+                const ids = areaInfo?.class_ids ?? [];
+                setAreaClasses(ids);
+                void handleGeneratePatches(true, ids); // the same grid again: updated in place, nothing to confirm
+              }}
+              onUpload={() => setImportOpen(true)}
+            />
+          ) : wholeSlide ? (
             <div className="bg-[#0b1329] rounded p-space-md flex flex-col gap-space-sm">
               <div className="flex items-center gap-space-sm text-label-lg">
                 <MaterialIcon name="select_all" className="!text-[18px] text-sky-400" />
@@ -528,7 +578,10 @@ export function SlideProcessingPage() {
                       <GridStat label="Width" value={shown.patch_width} />
                       <GridStat label="Height" value={shown.patch_height} />
                       <GridStat label="Stride" value={stride} />
-                      <GridStat label={whole ? "Area" : "Min tissue"} value={whole ? "Whole" : `${Math.round(shown.min_tissue_fraction * 100)}%`} />
+                      <GridStat
+                        label={whole ? "Area" : "Min tissue"}
+                        value={current?.annotation_area ? "Annotated" : whole ? "Whole" : `${Math.round(shown.min_tissue_fraction * 100)}%`}
+                      />
                     </div>
                     <span className="text-label-sm text-slate-500">
                       {current ? (
@@ -572,7 +625,8 @@ export function SlideProcessingPage() {
         <div className="p-space-lg flex flex-col gap-space-md">
           <h2 className="font-headline-md text-headline-md">Replace this slide's patches?</h2>
           <p className="text-body-md">
-            Generate Coords cuts the slide again ({patchArea === "whole" ? "the whole slide" : "the tissue"}, at its current
+            Generate Coords cuts the slide again (
+            {patchArea === "whole" ? "the whole slide" : patchArea === "annotations" ? "around its annotations" : "the tissue"}, at its current
             patch size) and <strong>replaces</strong> the patches it has now.
           </p>
           <ul className="text-body-md list-disc pl-space-lg flex flex-col gap-1">
@@ -592,6 +646,47 @@ export function SlideProcessingPage() {
           </div>
         </div>
       </Modal>
+
+      <Modal open={askAnnotations} onClose={() => setAskAnnotations(false)} widthClass="max-w-lg">
+        <div className="p-space-lg flex flex-col gap-space-md">
+          <h2 className="font-headline-md text-headline-md">No annotations to cut around</h2>
+          <p className="text-body-md">
+            {areaClasses.length && areaInfo?.annotation_count
+              ? "This slide has no annotations of the chosen classes. Pick other classes, or add annotations first."
+              : "This slide has no annotations yet. Upload an annotation file (GeoJSON, XML, COCO, CSV or a mask), or draw them in the workspace, then generate the patches."}
+          </p>
+          <div className="flex justify-end gap-space-sm">
+            <Button variant="ghost" onClick={() => setAskAnnotations(false)}>
+              Cancel
+            </Button>
+            <Button variant="secondary" icon="draw" onClick={() => navigate(`/projects/${pid}/slides/${sid}/workspace`)}>
+              Draw in workspace
+            </Button>
+            <Button
+              variant="primary"
+              icon="upload_file"
+              onClick={() => {
+                setAskAnnotations(false);
+                setImportOpen(true);
+              }}
+            >
+              Upload annotations
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <ImportAnnotationsModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        slideId={sid}
+        onImported={(result) => {
+          setImportOpen(false);
+          if (result.classes_created?.length) refresh(); // new classes to choose from
+          loadAreaInfo();
+          pushToast("Annotations uploaded. Click Generate Coords to cut patches around them.", "success");
+        }}
+      />
     </div>
   );
 }
@@ -658,6 +753,108 @@ function SliderField({
         onChange={(e) => onChange(Number(e.target.value))}
         className="w-full"
       />
+    </div>
+  );
+}
+
+/** The right-hand panel for "Annotated area": what the patches will be cut around, which classes count, and
+ * -- once patches were cut this way -- whether the annotations changed since, with a way to cut again. */
+function AnnotationAreaPanel({
+  info,
+  classes,
+  chosen,
+  onChoose,
+  busy,
+  onRegenerate,
+  onUpload,
+}: {
+  info: AnnotationArea | null;
+  classes: ConfigVersion["annotation_classes"];
+  chosen: number[];
+  onChoose: (ids: number[]) => void;
+  busy: boolean;
+  onRegenerate: () => void;
+  onUpload: () => void;
+}) {
+  const countOf = (id: number | null) => info?.classes.find((c) => c.class_id === id)?.count ?? 0;
+  const unlabeled = countOf(null);
+  const all = chosen.length === 0;
+  const toggle = (id: number) => {
+    const next = chosen.includes(id) ? chosen.filter((c) => c !== id) : [...chosen, id];
+    onChoose(next.length === classes.length ? [] : next); // every class ticked: the same as all
+  };
+  return (
+    <div className="flex flex-col gap-space-md">
+      <div className="bg-[#0b1329] rounded p-space-md flex flex-col gap-space-sm">
+        <div className="flex items-center gap-space-sm text-label-lg">
+          <MaterialIcon name="select_all" className="!text-[18px] text-sky-400" />
+          Annotated area
+        </div>
+        <p className="text-body-sm text-slate-400">
+          Patches are cut only where the slide's annotations are: every patch an annotation touches, uploaded or drawn,
+          tissue or not. Tissue detection is not needed.
+        </p>
+        <div className="text-body-sm">
+          {info == null ? (
+            <span className="text-slate-500">Loading annotations...</span>
+          ) : info.annotation_count === 0 ? (
+            <span className="text-amber-300">No annotations on this slide yet.</span>
+          ) : (
+            <span>
+              <strong>{info.annotation_count.toLocaleString()}</strong> annotations on this slide
+            </span>
+          )}
+        </div>
+        <Button variant="secondary" icon="upload_file" onClick={onUpload} disabled={busy}>
+          Upload annotations
+        </Button>
+      </div>
+
+      {classes.length > 0 && (
+        <div className="bg-[#0b1329] rounded p-space-md flex flex-col gap-1.5">
+          <div className="text-label-md mb-1">Annotations of</div>
+          <label className="flex items-center gap-space-sm text-body-sm cursor-pointer">
+            <input type="checkbox" checked={all} onChange={() => onChoose([])} />
+            All classes{unlabeled ? " (unlabeled too)" : ""}
+          </label>
+          {classes.map((c) => (
+            <label key={c.id} className="flex items-center gap-space-sm text-body-sm cursor-pointer">
+              <input type="checkbox" checked={!all && chosen.includes(c.id)} onChange={() => toggle(c.id)} />
+              <span className="w-2.5 h-2.5 rounded-full" style={{ background: c.color_hex }} />
+              <span className="flex-1">{c.name}</span>
+              <span className="font-mono text-label-sm text-slate-400">{countOf(c.id).toLocaleString()}</span>
+            </label>
+          ))}
+        </div>
+      )}
+
+      {info?.active &&
+        (info.stale ? (
+          <div className="rounded p-space-md flex flex-col gap-space-sm bg-amber-950/50 border border-amber-700/60 text-amber-200">
+            <div className="flex items-center gap-space-sm text-label-lg">
+              <MaterialIcon name="update" className="!text-[18px]" />
+              Annotations changed
+            </div>
+            <p className="text-body-sm">
+              Since these patches were made:{" "}
+              {[
+                info.missing ? `${info.missing.toLocaleString()} new place${info.missing === 1 ? "" : "s"} to cut` : "",
+                info.removable ? `${info.removable.toLocaleString()} patch${info.removable === 1 ? "" : "es"} no annotation reaches any more` : "",
+              ]
+                .filter(Boolean)
+                .join(", ")}
+              . Re-generate to follow the annotations; patches with work drawn in them are kept.
+            </p>
+            <Button variant="primary" icon="autorenew" onClick={onRegenerate} disabled={busy}>
+              {busy ? "Working..." : "Re-generate"}
+            </Button>
+          </div>
+        ) : (
+          <div className="rounded p-space-sm flex items-center gap-space-sm bg-emerald-950/40 text-emerald-300 text-body-sm">
+            <MaterialIcon name="check_circle" className="!text-[16px]" />
+            The patches match the annotations.
+          </div>
+        ))}
     </div>
   );
 }
