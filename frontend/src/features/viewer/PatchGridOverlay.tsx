@@ -17,6 +17,9 @@ interface Props {
   slideId: number;
   bbox: ViewportBbox | null;
   activePatchId?: number | null;
+  /** The active patch itself, so its marker shows even when it is not among the patches fetched
+   *  for the view (a zoomed-out view of a large slide holds more patches than one request returns). */
+  activePatch?: Patch | null;
   onPatchClick?: (patch: Patch) => void;
   refreshKey?: number;
 }
@@ -34,7 +37,7 @@ interface Fetched {
 const contains = (outer: ViewportBbox, inner: ViewportBbox) =>
   inner.x0 >= outer.x0 && inner.y0 >= outer.y0 && inner.x1 <= outer.x1 && inner.y1 <= outer.y1;
 
-export function PatchGridOverlay({ slideId, bbox, activePatchId, onPatchClick, refreshKey }: Props) {
+export function PatchGridOverlay({ slideId, bbox, activePatchId, activePatch: activeGiven, onPatchClick, refreshKey }: Props) {
   const [patches, setPatches] = useState<Patch[]>([]);
   const fetched = useRef<Fetched | null>(null);
 
@@ -61,7 +64,9 @@ export function PatchGridOverlay({ slideId, bbox, activePatchId, onPatchClick, r
     return () => window.clearTimeout(timer);
   }, [slideId, bbox?.x0, bbox?.y0, bbox?.x1, bbox?.y1, refreshKey]);
 
-  const activePatch = patches.find((p) => p.id === activePatchId);
+  const activeId = activePatchId ?? activeGiven?.id;
+  const activePatch =
+    patches.find((p) => p.id === activeId) ?? (activeGiven && activeGiven.id === activeId && activeGiven.slide_id === slideId ? activeGiven : undefined);
 
   return (
     <g>

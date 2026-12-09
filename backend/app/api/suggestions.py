@@ -443,9 +443,14 @@ def _slide_pending(db: Session, slide: Slide):
 
 
 @router.get("/slides/{slide_id}/suggestions", response_model=list[SlideSuggestionOut])
-def list_slide_suggestions(limit: int = Query(5000, ge=1, le=20000), slide: Slide = Depends(get_slide_or_404), db: Session = Depends(get_db)) -> list[Suggestion]:
+def list_slide_suggestions(
+    limit: int = Query(5000, ge=1, le=20000),
+    offset: int = Query(0, ge=0, description="Skip this many: ask page after page until one comes back short"),
+    slide: Slide = Depends(get_slide_or_404),
+    db: Session = Depends(get_db),
+) -> list[Suggestion]:
     """The suggestions waiting anywhere on the slide, in Level-0 pixels, the surest first."""
-    return _slide_pending(db, slide).order_by(Suggestion.score.desc(), Suggestion.id).limit(limit).all()
+    return _slide_pending(db, slide).order_by(Suggestion.score.desc(), Suggestion.id).offset(offset).limit(limit).all()
 
 
 @router.get("/slides/{slide_id}/suggestions/next")

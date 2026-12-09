@@ -292,15 +292,18 @@ export function MainWorkspacePage() {
     const paramId = searchParams.get("patch");
     (async () => {
       if (paramId) {
-        const list = await listPatches(sid, { limit: 5000 });
-        const found = list.items.find((p) => p.id === Number(paramId));
-        setPatch(found ?? list.items[0] ?? null);
-        setNoPatches(list.items.length === 0);
-      } else {
-        const list = await listPatches(sid, { limit: 1 });
-        setPatch(list.items[0] ?? null);
-        setNoPatches(list.items.length === 0);
+        // Fetched by id, not searched for in a page of the slide's patches: a large slide has far
+        // more patches than any one page holds, and a patch past it would silently open patch #0.
+        const wanted = await getPatch(Number(paramId)).catch(() => null);
+        if (wanted && wanted.slide_id === sid) {
+          setPatch(wanted);
+          setNoPatches(false);
+          return;
+        }
       }
+      const list = await listPatches(sid, { limit: 1 });
+      setPatch(list.items[0] ?? null);
+      setNoPatches(list.items.length === 0);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sid]);
@@ -995,7 +998,7 @@ export function MainWorkspacePage() {
             <>
               <div className="h-44 relative border-b border-[#1e293b]">
                 <WsiViewer slideId={sid} version={slide.image_version} className="w-full h-full" showNavigator={false} showControls={false} onViewportChange={setBbox}>
-                  <PatchGridOverlay slideId={sid} bbox={bbox} activePatchId={patch.id} refreshKey={gridRefresh} onPatchClick={(p) => setPatch(p)} />
+                  <PatchGridOverlay slideId={sid} bbox={bbox} activePatchId={patch.id} activePatch={patch} refreshKey={gridRefresh} onPatchClick={(p) => setPatch(p)} />
                 </WsiViewer>
               </div>
               <div className="p-space-sm flex flex-col gap-space-sm overflow-y-auto text-body-sm">

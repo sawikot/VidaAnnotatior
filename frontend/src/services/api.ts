@@ -383,8 +383,18 @@ export const generatePatches = (
   });
 
 // ---- Images (image projects) ----
-export const listImages = (projectId: number, params: { status?: string; limit?: number; offset?: number } = {}) =>
-  request<ImageList>(`/projects/${projectId}/images${qs(params)}`);
+/** With no `limit`, every image of the project: fetched page by page, as one request returns at
+ *  most a page and a project can hold more images than that. */
+export async function listImages(projectId: number, params: { status?: string; limit?: number; offset?: number } = {}): Promise<ImageList> {
+  if (params.limit !== undefined) return request<ImageList>(`/projects/${projectId}/images${qs(params)}`);
+  const pageSize = 20_000;
+  const items: ImageList["items"] = [];
+  for (let offset = params.offset ?? 0; ; offset += pageSize) {
+    const page = await request<ImageList>(`/projects/${projectId}/images${qs({ ...params, limit: pageSize, offset })}`);
+    for (const i of page.items) items.push(i);
+    if (page.items.length < pageSize) return { total: page.total, items };
+  }
+}
 
 // ---- Patches ----
 export const listPatches = (
@@ -694,7 +704,17 @@ export const getSlideSuggestState = (slideId: number) => request<SlideSuggestSta
 export const startSlideSuggest = (slideId: number, modelId: number, scope: "unannotated" | "all") =>
   request<SlideSuggestState>(`/slides/${slideId}/suggest`, { method: "POST", body: JSON.stringify({ model_id: modelId, scope }) });
 export const stopSlideSuggest = (slideId: number) => request<SlideSuggestState>(`/slides/${slideId}/suggest`, { method: "DELETE" });
-export const listSlideSuggestions = (slideId: number) => request<Suggestion[]>(`/slides/${slideId}/suggestions`);
+/** Every suggestion waiting on the slide, the surest first: fetched page by page, as one request
+ *  returns at most a page and a model run over a large slide can leave far more. */
+export async function listSlideSuggestions(slideId: number) {
+  const pageSize = 5000;
+  const all: Suggestion[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await request<Suggestion[]>(`/slides/${slideId}/suggestions?limit=${pageSize}&offset=${offset}`);
+    for (const s of page) all.push(s);
+    if (page.length < pageSize) return all;
+  }
+}
 /** The next patch (after the one with this number, wrapping round) that has suggestions waiting. */
 export const nextPatchWithSuggestions = (slideId: number, afterPatchIndex?: number) =>
   request<{ patch_id: number | null }>(`/slides/${slideId}/suggestions/next${afterPatchIndex === undefined ? "" : `?after=${afterPatchIndex}`}`);
