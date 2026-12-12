@@ -20,7 +20,7 @@ export const TOOLS: ToolDef[] = [
   { id: "brush", icon: "brush", key: "B", label: "Brush (drag to paint; add to or erase from shapes)" },
 ];
 
-/** Whole-slide view only: leaves the mouse to the viewer so a drag moves around the slide. */
+/** Leaves the mouse to the view so a drag moves around the slide, or the patch in the patch view. */
 export const PAN_TOOL: ToolDef = { id: "pan", icon: "pan_tool", key: "H", label: "Pan (drag to move around; hold Space in any tool)" };
 
 export const HOTKEYS: Record<string, AnnotationTool> = Object.fromEntries([PAN_TOOL, ...TOOLS].map((t) => [t.key.toLowerCase(), t.id]));

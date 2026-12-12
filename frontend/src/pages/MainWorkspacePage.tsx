@@ -15,7 +15,7 @@ import { AnnotationModeSwitch, rememberMode, rememberedMode, type AnnotationMode
 import { WsiAnnotationView, type WsiFocus } from "../features/annotations/WsiAnnotationView";
 import { PatchAreaChoice } from "../features/annotations/PatchAreaChoice";
 import { ClassChips, visibleByClass } from "../features/annotations/ClassChips";
-import { HOTKEYS, visibleTools as toolsFor } from "../features/annotations/tools";
+import { HOTKEYS, PAN_TOOL, visibleTools as toolsFor } from "../features/annotations/tools";
 import { PatchGridOverlay, PATCH_STATUS_COLORS } from "../features/viewer/PatchGridOverlay";
 import { WsiViewer, type ViewportBbox } from "../features/viewer/WsiViewer";
 import { GridSwitcher } from "../features/grids/GridSwitcher";
@@ -426,9 +426,9 @@ export function MainWorkspacePage() {
   const selectedOwner = borrowedEntry(selectedAnnId)?.owner ?? null;
 
   // The project's configuration decides which drawing tools are offered; Select is always there.
-  const visibleTools = toolsFor(config?.enabled_tools);
+  const visibleTools = [PAN_TOOL, ...toolsFor(config?.enabled_tools)]; // Pan: drag to move the patch around
   useEffect(() => {
-    // The remembered tool is switched off in this project, or is the whole-slide-only Pan (which the slide view manages itself).
+    // The remembered tool is switched off in this project.
     if (config && !wsiActive && !visibleTools.some((t) => t.id === tool)) setTool("select");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [config?.id, tool, wsiActive]);
@@ -447,70 +447,136 @@ export function MainWorkspacePage() {
   const maxZoom = Math.max(1, (isImage ? 8 : 4) / fitZoom);
   const clampZoom = (z: number) => Math.min(maxZoom, Math.max(MIN_ZOOM, z));
 
-  // Zoom about a point: the patch pixel under the cursor stays under the cursor. The scroll position
-  // is corrected after the new size is laid out.
+  // The patch moves freely in the view, like the whole slide: `offset` is where its top-left corner lies
+  // in the view (screen px), set straight on the element so a drag does not re-render the page.
   const canvasWrapRef = useRef<HTMLDivElement>(null);
-  const zoomAnchor = useRef<{ px: number; py: number; clientX: number; clientY: number } | null>(null);
-  const zoomRef = useRef({ zoom, effectiveZoom, clampZoom });
-  zoomRef.current = { zoom, effectiveZoom, clampZoom };
+  const offset = useRef({ x: 0, y: 0 });
+  const layout = useRef({ ez: effectiveZoom, w: 0, h: 0, areaW: 0, areaH: 0 });
+  layout.current = { ez: effectiveZoom, w: (patch?.width ?? 0) * effectiveZoom, h: (patch?.height ?? 0) * effectiveZoom, areaW: area.w, areaH: area.h };
+
+  function placePatch(x: number, y: number) {
+    const { w, h, areaW, areaH } = layout.current;
+    const keep = 64; // a part of the patch always stays in view
+    offset.current = {
+      x: Math.min(areaW - keep, Math.max(keep - w, x)),
+      y: Math.min(areaH - keep, Math.max(keep - h, y)),
+    };
+    const el = canvasWrapRef.current;
+    if (el) el.style.transform = `translate3d(${offset.current.x}px, ${offset.current.y}px, 0)`;
+  }
+  const centerPatch = () => placePatch((layout.current.areaW - layout.current.w) / 2, (layout.current.areaH - layout.current.h) / 2);
+
+  // Zoom eases to its target about a point: the patch pixel under the cursor stays under the cursor.
+  const zoomRef = useRef({ zoom, clampZoom, fitZoom });
+  zoomRef.current = { zoom, clampZoom, fitZoom };
+  const zoomTarget = useRef<number | null>(null);
+  const zoomAnchor = useRef<{ px: number; py: number; sx: number; sy: number } | null>(null);
+  const zoomFrame = useRef(0);
+  const recenter = useRef(true);
 
   function zoomAt(factor: number, clientX?: number, clientY?: number) {
-    const { zoom: z, effectiveZoom: ez, clampZoom: clamp } = zoomRef.current;
-    const next = clamp(z * factor);
-    if (next === z) return;
-    const box = canvasWrapRef.current?.getBoundingClientRect();
-    const area = areaEl?.getBoundingClientRect();
-    if (box && area) {
-      const cx = clientX ?? area.left + area.width / 2; // buttons zoom about the middle of the view
-      const cy = clientY ?? area.top + area.height / 2;
-      zoomAnchor.current = { px: (cx - box.left) / ez, py: (cy - box.top) / ez, clientX: cx, clientY: cy };
+    const { zoom: z, clampZoom: clamp } = zoomRef.current;
+    const target = clamp((zoomTarget.current ?? z) * factor);
+    const box = areaEl?.getBoundingClientRect();
+    if (box) {
+      const sx = (clientX ?? box.left + box.width / 2) - box.left; // buttons zoom about the middle of the view
+      const sy = (clientY ?? box.top + box.height / 2) - box.top;
+      const ez = layout.current.ez;
+      zoomAnchor.current = { px: (sx - offset.current.x) / ez, py: (sy - offset.current.y) / ez, sx, sy };
     }
-    setZoom(next);
+    zoomTarget.current = target;
+    if (!zoomFrame.current) zoomFrame.current = requestAnimationFrame(stepZoom);
   }
 
-  useLayoutEffect(() => {
-    const anchor = zoomAnchor.current;
-    const box = canvasWrapRef.current?.getBoundingClientRect();
-    zoomAnchor.current = null;
-    if (!anchor || !box || !areaEl) return;
-    areaEl.scrollLeft += box.left + anchor.px * effectiveZoom - anchor.clientX;
-    areaEl.scrollTop += box.top + anchor.py * effectiveZoom - anchor.clientY;
-  }, [effectiveZoom, areaEl]);
+  function stepZoom() {
+    zoomFrame.current = 0;
+    const target = zoomTarget.current;
+    if (target === null) return;
+    const z = zoomRef.current.zoom;
+    const near = Math.abs(Math.log(target / z)) < 0.004;
+    const next = near ? target : Math.exp(Math.log(z) + (Math.log(target) - Math.log(z)) * 0.35);
+    zoomRef.current.zoom = next;
+    setZoom(next);
+    if (near) zoomTarget.current = null;
+    else zoomFrame.current = requestAnimationFrame(stepZoom);
+  }
 
-  // Mouse: the wheel zooms about the cursor; dragging with the middle button moves the patch around.
+  function fitPatch() {
+    cancelAnimationFrame(zoomFrame.current);
+    zoomFrame.current = 0;
+    zoomTarget.current = null;
+    zoomAnchor.current = null;
+    recenter.current = true;
+    setZoom(1);
+    centerPatch(); // when the zoom is already 1 nothing re-renders
+  }
+
+  useEffect(() => () => cancelAnimationFrame(zoomFrame.current), []);
+  // Each patch opens in the middle of the view (also back from the whole-slide view: a new view element).
+  const placedFor = useRef<{ patchId?: number; el: HTMLDivElement | null; areaW?: number; areaH?: number }>({ el: null });
+
+  useLayoutEffect(() => {
+    if (placedFor.current.patchId !== patch?.id || placedFor.current.el !== canvasWrapRef.current) recenter.current = true;
+    // Resized while showing the whole patch (Fit): it fits the new size, so it goes back to the middle.
+    if (zoom === 1 && !zoomAnchor.current && (placedFor.current.areaW !== area.w || placedFor.current.areaH !== area.h)) recenter.current = true;
+    const anchor = zoomAnchor.current;
+    if (recenter.current && area.w > 0 && patch) {
+      recenter.current = false;
+      zoomAnchor.current = null;
+      centerPatch();
+      placedFor.current = { patchId: patch.id, el: canvasWrapRef.current, areaW: area.w, areaH: area.h };
+    } else if (anchor) {
+      placePatch(anchor.sx - anchor.px * effectiveZoom, anchor.sy - anchor.py * effectiveZoom);
+      if (zoomTarget.current === null) zoomAnchor.current = null;
+    } else {
+      placePatch(offset.current.x, offset.current.y); // the view was resized: keep the patch in it
+    }
+    placedFor.current = { ...placedFor.current, areaW: area.w, areaH: area.h };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [effectiveZoom, area.w, area.h, patch?.id, patch?.slide_id, areaEl]);
+
+  // Mouse: the wheel zooms about the cursor; dragging moves the patch around -- with the Pan tool (H),
+  // or with the middle button in any tool.
+  const toolRef = useRef(tool);
+  toolRef.current = tool;
   useEffect(() => {
     if (!areaEl) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY; // lines -> pixels
-      zoomAt(Math.exp(-delta * 0.0015), e.clientX, e.clientY);
+      zoomAt(Math.exp(-delta * 0.002), e.clientX, e.clientY);
     };
-    let drag: { x: number; y: number } | null = null;
-    const onDown = (e: MouseEvent) => {
-      if (e.button !== 1) return;
-      e.preventDefault(); // no autoscroll cursor
-      drag = { x: e.clientX, y: e.clientY };
+    let drag: { x: number; y: number; id: number } | null = null;
+    const onDown = (e: PointerEvent) => {
+      const panning = e.button === 1 || (e.button === 0 && toolRef.current === "pan");
+      if (!panning) return;
+      e.preventDefault(); // no autoscroll cursor, no text selection
+      e.stopPropagation(); // a pan, not the start of a shape
+      drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      areaEl.setPointerCapture(e.pointerId);
       areaEl.style.cursor = "grabbing";
     };
-    const onMove = (e: MouseEvent) => {
-      if (!drag) return;
-      areaEl.scrollLeft -= e.clientX - drag.x;
-      areaEl.scrollTop -= e.clientY - drag.y;
-      drag = { x: e.clientX, y: e.clientY };
+    const onMove = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      placePatch(offset.current.x + e.clientX - drag.x, offset.current.y + e.clientY - drag.y);
+      drag = { ...drag, x: e.clientX, y: e.clientY };
     };
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
       drag = null;
       areaEl.style.cursor = "";
     };
     areaEl.addEventListener("wheel", onWheel, { passive: false });
-    areaEl.addEventListener("mousedown", onDown);
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    areaEl.addEventListener("pointerdown", onDown, true);
+    areaEl.addEventListener("pointermove", onMove);
+    areaEl.addEventListener("pointerup", onUp);
+    areaEl.addEventListener("pointercancel", onUp);
     return () => {
       areaEl.removeEventListener("wheel", onWheel);
-      areaEl.removeEventListener("mousedown", onDown);
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      areaEl.removeEventListener("pointerdown", onDown, true);
+      areaEl.removeEventListener("pointermove", onMove);
+      areaEl.removeEventListener("pointerup", onUp);
+      areaEl.removeEventListener("pointercancel", onUp);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [areaEl]);
@@ -1027,7 +1093,7 @@ export function MainWorkspacePage() {
             <div className="w-px h-6 bg-slate-700 mx-1" />
             <IconButton icon="zoom_in" onClick={() => zoomAt(1.25)} title="Zoom in (mouse wheel)" />
             <IconButton icon="zoom_out" onClick={() => zoomAt(1 / 1.25)} title="Zoom out (mouse wheel)" />
-            <button onClick={() => setZoom(1)} className="text-label-md text-slate-300 px-space-sm" title="Show the whole patch">
+            <button onClick={fitPatch} className="text-label-md text-slate-300 px-space-sm" title="Show the whole patch">
               Fit
             </button>
             <span className="font-mono text-label-sm text-slate-400 w-12 text-right" title="Screen pixels per patch pixel">
@@ -1036,8 +1102,8 @@ export function MainWorkspacePage() {
           </div>
           <ToolOptions tool={tool} />
 
-          <div ref={setAreaEl} className="relative flex-1 min-h-0 overflow-auto flex p-space-lg" style={{ scrollbarGutter: "stable both-edges" }}>
-            <div ref={canvasWrapRef} className="m-auto shrink-0">
+          <div ref={setAreaEl} className={`relative flex-1 min-h-0 overflow-hidden ${tool === "pan" ? "cursor-grab" : ""}`}>
+            <div ref={canvasWrapRef} className="absolute left-0 top-0 will-change-transform">
             {switching ? (
               <span className="text-slate-500">Loading image...</span>
             ) : (
