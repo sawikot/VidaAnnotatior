@@ -298,6 +298,8 @@ export function MainWorkspacePage() {
         if (wanted && wanted.slide_id === sid) {
           setPatch(wanted);
           setNoPatches(false);
+          // Opened on the whole slide (e.g. from the gallery): zoom to where this patch lies.
+          if (mode === "wsi") setWsiFocus({ rect: { x: wanted.x, y: wanted.y, width: wanted.width_l0, height: wanted.height_l0 } });
           return;
         }
       }

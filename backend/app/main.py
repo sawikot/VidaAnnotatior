@@ -14,6 +14,7 @@ from app.database.session import SessionLocal, init_db
 from app.database.session import _thin_stored_outlines as thin_stored_outlines
 from app.models.project import Project
 from app.services import project_storage
+from app.services.slide_annotation_reach import repair_all_slides
 
 settings = get_settings()
 
@@ -61,6 +62,18 @@ def on_startup() -> None:
     # Slow on a large database, so after startup and in the background: the server answers meanwhile.
     if settings.thin_outlines_on_start:
         threading.Thread(target=_thin_outlines_in_background, name="thin-stored-outlines", daemon=True).start()
+    threading.Thread(target=_unmark_bare_patches_in_background, name="unmark-bare-patches", daemon=True).start()
+
+
+def _unmark_bare_patches_in_background() -> None:
+    """Patches left "annotated" by a whole-slide annotation that was later deleted or moved away."""
+    try:
+        with SessionLocal() as db:
+            changed = repair_all_slides(db)
+        if changed:
+            logging.getLogger(__name__).info("Set %d patches with no annotation left back to unannotated", changed)
+    except Exception:  # noqa: BLE001  -- a failure must not take the server down; it is tried again next start
+        logging.getLogger(__name__).exception("Checking annotated patches failed; it will be tried again at the next start")
 
 
 def _thin_outlines_in_background() -> None:

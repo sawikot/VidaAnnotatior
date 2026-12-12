@@ -32,7 +32,7 @@ from app.schemas.annotation import (
 from app.api.access import current_user
 from app.models.user import User
 from app.services import dataset_formats
-from app.services.slide_annotation_reach import mark_patches_reached_by_slide_annotations
+from app.services.slide_annotation_reach import mark_patches_reached_by_slide_annotations, sync_patches_with_slide_annotations
 from app.services.annotation_import import FORMAT_NAMES, ImportFormatError, parse_annotation_file, shape_bounds
 from app.services.config_versioning import add_class
 from app.services.patch_grid import GridSpec
@@ -642,7 +642,7 @@ def update_annotation(
             _require_inside_slide(db.get(Slide, annotation.slide_id), changes["coordinates_level0"])
             annotation.coordinates_level0 = changes["coordinates_level0"]
             db.flush()
-            mark_patches_reached_by_slide_annotations(db, db.get(Slide, annotation.slide_id))  # moved onto new patches
+            sync_patches_with_slide_annotations(db, db.get(Slide, annotation.slide_id))  # moved: onto new patches, off old ones
         changes.pop("coordinates_level0", None)
         changes.pop("coordinates_patch_local", None)
     elif changes.get("coordinates_level0") is not None and changes.get("coordinates_patch_local") is None:
@@ -695,5 +695,9 @@ def delete_annotation(annotation_id: int, db: Session = Depends(get_db)):
     if annotation is None:
         raise HTTPException(status_code=404, detail=f"Annotation {annotation_id} not found")
     on_fill_deleted(db, annotation)  # a patch label's fill: the patch loses the label
+    slide_id, on_slide = annotation.slide_id, annotation.patch_id is None
     db.delete(annotation)
+    if on_slide:  # the patches it covered may be left with nothing in them
+        db.flush()
+        sync_patches_with_slide_annotations(db, db.get(Slide, slide_id))
     db.commit()

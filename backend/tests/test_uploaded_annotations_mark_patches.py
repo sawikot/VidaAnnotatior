@@ -79,3 +79,30 @@ def test_a_reviewed_patch_keeps_its_status(slide):
     assert client.put(f"/api/patches/{first['id']}", json={"status": "reviewed"}).status_code == 200
     upload_square(client, slide_id, 10, 10, 50)
     assert statuses(client, slide_id)[(0, 0)] == "reviewed"
+
+
+def test_a_whole_slide_shape_moved_or_deleted_leaves_no_bare_patch_annotated(slide):
+    client, slide_id, config_id = slide
+    generate(client, slide_id, config_id)
+    square = [[10, 10], [60, 10], [60, 60], [10, 60]]
+    ann = client.post(f"/api/slides/{slide_id}/annotations", json={"type": "polygon", "coordinates_level0": square}).json()
+
+    moved = [[x + 1100, y] for x, y in square]
+    assert client.put(f"/api/annotations/{ann['id']}", json={"coordinates_level0": moved}).status_code == 200
+    status = statuses(client, slide_id)
+    assert status[(0, 0)] == "unannotated" and status[(1024, 0)] == "annotated"
+
+    assert client.delete(f"/api/annotations/{ann['id']}").status_code == 204
+    assert "annotated" not in statuses(client, slide_id).values()
+
+
+def test_a_patch_with_its_own_shape_stays_annotated_when_a_whole_slide_shape_leaves(slide):
+    client, slide_id, config_id = slide
+    generate(client, slide_id, config_id)
+    items = client.get(f"/api/slides/{slide_id}/patches", params={"limit": 5000}).json()["items"]
+    first = next(p for p in items if (p["x"], p["y"]) == (0, 0))
+    own = client.post(f"/api/patches/{first['id']}/annotations", json={"type": "polygon", "coordinates_patch_local": [[5, 5], [40, 5], [40, 40]]})
+    assert own.status_code == 201, own.text
+    ann = client.post(f"/api/slides/{slide_id}/annotations", json={"type": "polygon", "coordinates_level0": [[10, 10], [60, 10], [60, 60]]}).json()
+    assert client.delete(f"/api/annotations/{ann['id']}").status_code == 204
+    assert statuses(client, slide_id)[(0, 0)] == "annotated"
