@@ -20,12 +20,16 @@ interface Props {
   /** The active patch itself, so its marker shows even when it is not among the patches fetched
    *  for the view (a zoomed-out view of a large slide holds more patches than one request returns). */
   activePatch?: Patch | null;
+  /** Screen pixels per Level-0 pixel. With it, an active patch too small to see gets a marker of a fixed size. */
+  scale?: number;
   onPatchClick?: (patch: Patch) => void;
   refreshKey?: number;
 }
 
 const SETTLE_MS = 150;
 const LIMIT = 2000;
+/** An active patch smaller than this on screen (px) gets the fixed-size marker instead of its own outline. */
+const MIN_ACTIVE_PX = 14;
 
 /** Fetched area and whether everything in it came back (under the limit). */
 interface Fetched {
@@ -37,7 +41,7 @@ interface Fetched {
 const contains = (outer: ViewportBbox, inner: ViewportBbox) =>
   inner.x0 >= outer.x0 && inner.y0 >= outer.y0 && inner.x1 <= outer.x1 && inner.y1 <= outer.y1;
 
-export function PatchGridOverlay({ slideId, bbox, activePatchId, activePatch: activeGiven, onPatchClick, refreshKey }: Props) {
+export function PatchGridOverlay({ slideId, bbox, activePatchId, activePatch: activeGiven, scale, onPatchClick, refreshKey }: Props) {
   const [patches, setPatches] = useState<Patch[]>([]);
   const fetched = useRef<Fetched | null>(null);
 
@@ -95,7 +99,9 @@ export function PatchGridOverlay({ slideId, bbox, activePatchId, activePatch: ac
           (40000+ units wide), so at small-viewport scales (the workspace minimap)
           it shrinks to sub-pixel and becomes invisible. vector-effect keeps this
           ring's stroke a fixed screen size regardless of zoom. */}
-      {activePatch && (
+      {activePatch && scale !== undefined && scale > 0 && Math.max(activePatch.width_l0, activePatch.height_l0) * scale < MIN_ACTIVE_PX ? (
+        <ActiveMarker patch={activePatch} px={1 / scale} />
+      ) : activePatch && (
         <g style={{ pointerEvents: "none" }}>
           <rect
             x={activePatch.x - activePatch.width_l0 * 0.2}
@@ -123,6 +129,29 @@ export function PatchGridOverlay({ slideId, bbox, activePatchId, activePatch: ac
           />
         </g>
       )}
+    </g>
+  );
+}
+
+/** A crosshair over a patch that is itself too small to see, always the same size on screen: `px` is
+ *  one screen pixel in Level-0 pixels. The dark line under the blue one keeps it clear on pale tissue. */
+function ActiveMarker({ patch, px }: { patch: Patch; px: number }) {
+  const cx = patch.x + patch.width_l0 / 2;
+  const cy = patch.y + patch.height_l0 / 2;
+  const r = 5 * px;
+  const out = 10 * px;
+  const ticks = `M${cx - out} ${cy}H${cx - r}M${cx + r} ${cy}H${cx + out}M${cx} ${cy - out}V${cy - r}M${cx} ${cy + r}V${cy + out}`;
+  return (
+    <g data-testid="active-patch-marker" style={{ pointerEvents: "none" }} fill="none">
+      {[
+        { stroke: "#0f172a", strokeWidth: 4 * px },
+        { stroke: "#38bdf8", strokeWidth: 2 * px },
+      ].map((line) => (
+        <g key={line.stroke} {...line}>
+          <circle cx={cx} cy={cy} r={r} />
+          <path d={ticks} />
+        </g>
+      ))}
     </g>
   );
 }

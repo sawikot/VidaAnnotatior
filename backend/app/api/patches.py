@@ -133,11 +133,13 @@ def next_patch(
     db: Session = Depends(get_db),
     current_index: int = Query(...),
     direction: str = Query("next", pattern="^(next|prev)$"),
-    filter: str = Query("any", pattern="^(any|unannotated|flagged|skipped)$"),
+    filter: str = Query("any", pattern="^(any|unannotated|annotated|flagged|skipped)$"),
 ):
     q = _slide_patches(db, slide)
     if filter == "unannotated":
         q = q.filter(Patch.status == "unannotated")
+    elif filter == "annotated":
+        q = q.filter(Patch.status.in_(("annotated", "reviewed")))  # as the slide's progress counts them
     elif filter == "flagged":
         q = q.filter(Patch.flagged.is_(True))
     elif filter == "skipped":

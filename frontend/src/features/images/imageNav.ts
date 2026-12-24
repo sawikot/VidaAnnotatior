@@ -1,18 +1,19 @@
 import type { ImageSummary, PatchStatus } from "../../types/api";
 
-export type ImageFilter = "any" | "unannotated" | "flagged";
+export type ImageFilter = "any" | "unannotated" | "annotated" | "flagged";
 
 const DONE: PatchStatus[] = ["annotated", "reviewed"];
 
 function matches(image: ImageSummary, filter: ImageFilter): boolean {
   if (filter === "unannotated") return image.status === "unannotated";
+  if (filter === "annotated") return DONE.includes(image.status);
   if (filter === "flagged") return image.flagged;
   return true;
 }
 
 /**
  * The image to move to from `currentSlideId`, in list order, or null when there is
- * none in that direction. "Next unannotated" / "next flagged" skip over images that
+ * none in that direction. "Next unannotated" / "next annotated" / "next flagged" skip over images that
  * don't match. If the current image isn't in the list (e.g. it was just removed) the
  * search starts from the top / bottom.
  */

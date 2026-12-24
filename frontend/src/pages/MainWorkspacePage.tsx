@@ -87,6 +87,7 @@ export function MainWorkspacePage() {
   const [zoom, setZoom] = useState(1);
   const [totals, setTotals] = useState({ total: 0, done: 0 });
   const [bbox, setBbox] = useState<ViewportBbox | null>(null);
+  const [minimapScale, setMinimapScale] = useState<number>();
   const [gridRefresh, setGridRefresh] = useState(0);
   const [notes, setNotes] = useState("");
   // A model's suggestions for this patch (features/suggestions): drawn dashed, not annotations.
@@ -904,7 +905,7 @@ export function MainWorkspacePage() {
     }
   }
 
-  async function goToPatch(direction: "next" | "prev", filter: "any" | "unannotated" | "flagged" = "any") {
+  async function goToPatch(direction: "next" | "prev", filter: "any" | "unannotated" | "annotated" | "flagged" = "any") {
     if (!patch) return;
     if (isImage) {
       const target = neighbour(imagesLive, sid, direction, filter);
@@ -1065,8 +1066,8 @@ export function MainWorkspacePage() {
           ) : (
             <>
               <div className="h-44 relative border-b border-[#1e293b]">
-                <WsiViewer slideId={sid} version={slide.image_version} className="w-full h-full" showNavigator={false} showControls={false} onViewportChange={setBbox}>
-                  <PatchGridOverlay slideId={sid} bbox={bbox} activePatchId={patch.id} activePatch={patch} refreshKey={gridRefresh} onPatchClick={(p) => setPatch(p)} />
+                <WsiViewer slideId={sid} version={slide.image_version} className="w-full h-full" showNavigator={false} showControls={false} onViewportChange={(b, _zoom, s) => { setBbox(b); setMinimapScale(s); }}>
+                  <PatchGridOverlay slideId={sid} bbox={bbox} activePatchId={patch.id} activePatch={patch} scale={minimapScale} refreshKey={gridRefresh} onPatchClick={(p) => setPatch(p)} />
                 </WsiViewer>
               </div>
               <div className="p-space-sm flex flex-col gap-space-sm overflow-y-auto text-body-sm">
@@ -1394,6 +1395,13 @@ export function MainWorkspacePage() {
           </button>
           <button onClick={() => goToPatch("next", "unannotated")} className="px-space-md h-8 rounded bg-surface-container-high text-on-surface text-label-md">
             Next Unannotated (Space)
+          </button>
+          <button
+            onClick={() => goToPatch("next", "annotated")}
+            title={`Go to the next ${noun.toLowerCase()} that has annotations`}
+            className="px-space-md h-8 rounded bg-emerald-900/60 text-emerald-300 text-label-md"
+          >
+            Next Annotated
           </button>
           <button onClick={() => goToPatch("next", "flagged")} className="px-space-md h-8 rounded bg-amber-900/60 text-amber-300 text-label-md">
             Next Flagged

@@ -44,6 +44,11 @@ describe("neighbour", () => {
     expect(neighbour(LIST, 5, "prev", "flagged")?.slide_id).toBe(3);
   });
 
+  it("goes to annotated images, the reviewed ones included", () => {
+    expect(neighbour(LIST, 1, "next", "annotated")?.slide_id).toBe(3);
+    expect(neighbour(LIST, 3, "next", "annotated")).toBeNull();
+  });
+
   it("never returns the current image", () => {
     expect(neighbour(LIST, 3, "next", "flagged")?.slide_id).toBe(5);
     expect(neighbour(LIST, 4, "prev", "unannotated")?.slide_id).toBe(2);

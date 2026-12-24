@@ -426,7 +426,7 @@ export const nextPatch = (
   slideId: number,
   currentIndex: number,
   direction: "next" | "prev",
-  filter: "any" | "unannotated" | "flagged" | "skipped" = "any",
+  filter: "any" | "unannotated" | "annotated" | "flagged" | "skipped" = "any",
 ) =>
   request<Patch | null>(
     `/slides/${slideId}/patches/next${qs({ current_index: currentIndex, direction, filter })}`,

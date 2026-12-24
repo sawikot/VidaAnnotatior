@@ -456,7 +456,8 @@ the ones for the current page first.
    annotations and are not exported. The detector's own result is kept in
    `data/uploads/<project>/_masks/<slide>_tissue_auto.png`, so regions can be edited without re-detecting.
 4. **Annotate**: open the *Workspace* → draw shapes with the tools below, assign a class,
-   navigate with `A`/`D` or the on-screen buttons, `Space` jumps to the next unannotated patch. Every
+   navigate with `A`/`D` or the on-screen buttons, `Space` jumps to the next unannotated patch,
+   *Next Annotated* to the next one with annotations. Every
    shape autosaves on completion; the save-state pill shows Saving/Saved/Error honestly (never a fake
    "Saved" if the API call failed).
 5. **Review**: *Patch Gallery* (filterable, viewport/pagination-driven — patches are always fetched
@@ -627,7 +628,7 @@ Differences worth knowing:
   WSI project. Unreadable or oversized images are reported, not imported.
 - An image project has one configuration. Classes, tools and QC settings are edited in place; tissue
   detection and patch generation are refused (they would strand or delete the whole-image patch).
-- The workspace lists the project's images on the left; *Next / Prev / Next Unannotated / Next Flagged* (and
+- The workspace lists the project's images on the left; *Next / Prev / Next Unannotated / Next Annotated / Next Flagged* (and
   A / D / Space) move across images, and *Validate* / *Skip* advance to the next one. The gallery (*Images*) is the
   whole project as a filterable thumbnail grid.
 - Exports: COCO and both CSVs are dataset-level formats, so *Export All* returns **one merged file** for the whole

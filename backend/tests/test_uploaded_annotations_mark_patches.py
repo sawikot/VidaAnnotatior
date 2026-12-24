@@ -106,3 +106,23 @@ def test_a_patch_with_its_own_shape_stays_annotated_when_a_whole_slide_shape_lea
     ann = client.post(f"/api/slides/{slide_id}/annotations", json={"type": "polygon", "coordinates_level0": [[10, 10], [60, 10], [60, 60]]}).json()
     assert client.delete(f"/api/annotations/{ann['id']}").status_code == 204
     assert statuses(client, slide_id)[(0, 0)] == "annotated"
+
+
+def test_next_annotated_goes_only_to_patches_with_annotations(slide):
+    client, slide_id, config_id = slide
+    upload_square(client, slide_id, 600, 100, 100)  # inside the second patch of the top row
+    upload_square(client, slide_id, 600, 600, 100)  # inside the second patch of the bottom row
+    generate(client, slide_id, config_id)
+
+    def step(index, direction="next"):
+        params = {"current_index": index, "direction": direction, "filter": "annotated"}
+        return client.get(f"/api/slides/{slide_id}/patches/next", params=params).json()
+
+    first = step(-1)
+    assert (first["x"], first["y"]) == (512, 0)
+    client.put(f"/api/patches/{first['id']}", json={"status": "reviewed"})  # a validated patch is still an annotated one
+    assert step(-1)["id"] == first["id"]
+    second = step(first["patch_index"])
+    assert (second["x"], second["y"]) == (512, 512)
+    assert step(second["patch_index"]) is None
+    assert step(second["patch_index"], "prev")["id"] == first["id"]
