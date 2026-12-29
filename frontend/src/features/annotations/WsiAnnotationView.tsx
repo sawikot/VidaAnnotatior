@@ -108,6 +108,7 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
   const [activeComment, setActiveComment] = useState<number | null>(null);
   const [newPin, setNewPin] = useState<Point | null>(null); // where a comment is being written, not posted yet
   const [showComments, setShowComments] = useState(true);
+  const markedComments = comments.comments.filter((c) => c.kind !== "slide").length;
   const markAt = useRef<(at: Point) => Mark | null>(() => null);
   useFollowAnnotations(comments, slideAnnotations, patchDrawn);
 
@@ -509,7 +510,7 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
             <div className="w-px h-6 bg-slate-700 mx-1" />
             <ToggleChip label="Patch grid" checked={showGrid} onChange={setShowGrid} />
             <ToggleChip label={patchLoading != null ? `Patch annotations (loading ${patchLoading}…)` : `Patch annotations (${patchDrawn.length})`} checked={showPatchDrawn} onChange={setShowPatchDrawn} />
-            <ToggleChip label="Comments" checked={showComments} onChange={setShowComments} />
+            <ToggleChip label={`Comment marks (${markedComments})`} checked={showComments} onChange={setShowComments} />
           </div>
 
           <ToolOptions tool={tool} />
