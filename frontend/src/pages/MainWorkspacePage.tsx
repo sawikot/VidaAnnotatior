@@ -42,15 +42,18 @@ import {
 import { useAnnotationStore } from "../stores/annotationStore";
 import { useContextStore } from "../stores/contextStore";
 import { useUiStore } from "../stores/uiStore";
-import type { ConfigVersion, GeometryAnnotation, GeometryType, ImageSummary, OverlappingAnnotation, Patch, Slide, Suggestion } from "../types/api";
+import type { ConfigVersion, GeometryAnnotation, GeometryType, ImageSummary, OverlappingAnnotation, Patch, Slide, SlideComment, Suggestion } from "../types/api";
 import type { Point } from "../utils/coordinates";
 import type { BrushChange } from "../utils/brush";
 import type { LayerShape } from "../features/annotations/ShapeLayer";
+import { PatchCommentMarks } from "../features/comments/CommentMarks";
+import { CommentList, GeneralComments, SideTabs, TargetComments, type SideTab } from "../features/comments/CommentsPanel";
+import { useFollowAnnotations, useSlideComments } from "../features/comments/useSlideComments";
 import { SlideSidebar } from "../features/slides/SlideSidebar";
 import { level0ToLocal, localToLevel0, localToLocal, projectSlideShapes } from "../utils/slideProjection";
 
 type AnnotationFields = Partial<
-  Pick<GeometryAnnotation, "type" | "class_id" | "unsure" | "flagged" | "notes" | "coordinates_patch_local" | "coordinates_level0">
+  Pick<GeometryAnnotation, "type" | "class_id" | "unsure" | "flagged" | "coordinates_patch_local" | "coordinates_level0">
 >;
 
 /** Patch-label fills first, so they are drawn beneath -- and picked after -- the shapes inside them. */
@@ -89,7 +92,9 @@ export function MainWorkspacePage() {
   const [bbox, setBbox] = useState<ViewportBbox | null>(null);
   const [minimapScale, setMinimapScale] = useState<number>();
   const [gridRefresh, setGridRefresh] = useState(0);
-  const [notes, setNotes] = useState("");
+  const comments = useSlideComments(sid);
+  const [sideTab, setSideTab] = useState<SideTab>("objects");
+  const [activeComment, setActiveComment] = useState<number | null>(null);
   // A model's suggestions for this patch (features/suggestions): drawn dashed, not annotations.
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [highlightedSuggestion, setHighlightedSuggestion] = useState<number | null>(null);
@@ -135,6 +140,7 @@ export function MainWorkspacePage() {
   // so can only be annotated as a whole (the remembered choice is left as it was).
   const wsiActive = !isImage && (mode === "wsi" || noPatches);
   const pendingSelect = useRef<number | null>(null); // an annotation to select once its patch has loaded
+  useFollowAnnotations(comments, annotations, borrowed, slideAnnotations);
 
   function setMode(next: AnnotationMode) {
     setModeState(next);
@@ -317,14 +323,13 @@ export function MainWorkspacePage() {
       setAnnotations(list);
       if (pendingSelect.current !== null) {
         // arrived from the whole-slide view by pressing one of this patch's own annotations
-        if (list.some((a) => a.id === pendingSelect.current)) {
+        if ([...list, ...slideAnnotations].some((a) => a.id === pendingSelect.current)) {
           setSelectedAnnId(pendingSelect.current);
           setTool("select");
         }
         pendingSelect.current = null;
       }
     });
-    setNotes(patch.notes ?? "");
     history.reset();
     if (pendingSelect.current === null) setSelectedAnnId(null);
     if (isImage !== true) {
@@ -390,6 +395,37 @@ export function MainWorkspacePage() {
     setPatch(next);
     setNoPatches(next === null);
     setGridRefresh((n) => n + 1);
+    comments.reload(); // those on the patches that were replaced
+  }
+
+  function openComment(c: SlideComment) {
+    setSideTab("comments");
+    setActiveComment(c.id);
+  }
+
+  /** Show what a comment is about: its patch, or the patch it lies in -- or, where there is none, the spot on the slide. */
+  async function goToComment(c: SlideComment) {
+    setActiveComment(c.id);
+    const annotationId = c.annotation_id;
+    const here = annotationId != null && (annotations.some((a) => a.id === annotationId) || borrowedEntry(annotationId) || onSlide.some((a) => a.id === annotationId));
+    if (here) {
+      setTool("select");
+      setSelectedAnnId(annotationId);
+      return;
+    }
+    if (isImage || c.x == null || c.y == null) return;
+    if (c.patch_id != null) return openPatchById(c.patch_id);
+    const [cx, cy] = [Math.floor(c.x + (c.width ?? 0) / 2), Math.floor(c.y + (c.height ?? 0) / 2)];
+    const there = (await listPatches(sid, { bbox: `${cx},${cy},${cx + 1},${cy + 1}`, limit: 1 }).catch(() => null))?.items[0];
+    if (there) {
+      if (there.id !== patch?.id) {
+        pendingSelect.current = annotationId;
+        setPatch(there);
+      }
+      return;
+    }
+    setWsiFocus({ rect: { x: c.x, y: c.y, width: Math.max(c.width ?? 0, 1000), height: Math.max(c.height ?? 0, 1000) } });
+    setMode("wsi");
   }
 
   /** Shapes arrived from outside the drawing tools -- an import, or accepted suggestions: they land in this
@@ -985,13 +1021,14 @@ export function MainWorkspacePage() {
       <>
       <PatchAreaChoice open={choosingArea} onClose={() => setChoosingArea(false)} onWholeSlide={cutWholeSlide} onTissue={toTissueProcessing} />
       <div className="flex h-[calc(100vh-3.5rem)] overflow-hidden">
-      <SlideSidebar projectId={pid} currentId={sid} />
+      <SlideSidebar projectId={pid} currentId={sid} currentComments={comments.comments} />
       <div className="flex-1 min-w-0">
       <WsiAnnotationView
         slide={slide}
         config={config}
         slideAnnotations={slideAnnotations}
         setSlideAnnotations={setSlideAnnotations}
+        comments={comments}
         focus={wsiFocus}
         noPatches={noPatches}
         onModeChange={(next) => (next !== "patch" ? undefined : noPatches ? toPatchGeneration() : setMode("patch"))}
@@ -1058,7 +1095,7 @@ export function MainWorkspacePage() {
       </div>
 
       <div className="flex-1 flex overflow-hidden">
-        {!isImage && <SlideSidebar projectId={pid} currentId={sid} />}
+        {!isImage && <SlideSidebar projectId={pid} currentId={sid} currentComments={comments.comments} />}
         {/* Left: navigator */}
         <div className="w-64 bg-[#0f172a] border-r border-[#1e293b] flex flex-col overflow-hidden">
           {isImage ? (
@@ -1119,13 +1156,17 @@ export function MainWorkspacePage() {
               borrowed={[...onSlide, ...borrowedShapes]}
               classes={classes}
               selectedId={selectedAnnId}
-              onSelect={setSelectedAnnId}
+              onSelect={(id) => {
+                setSelectedAnnId(id);
+                if (id !== null) setSideTab("objects"); // where it is edited
+              }}
               onShapeComplete={handleShapeComplete}
               onShapeEdit={handleShapeEdit}
               onDeleteSelected={handleDeleteSelected}
               onBrush={handleBrush}
             >
               <SuggestionOverlay suggestions={suggestions} classes={classes} scale={effectiveZoom} highlightId={highlightedSuggestion} />
+              <PatchCommentMarks comments={comments.comments} patch={patch} scale={effectiveZoom} activeId={activeComment} onOpen={openComment} />
             </AnnotationCanvas>
             )}
             </div>
@@ -1134,6 +1175,11 @@ export function MainWorkspacePage() {
 
         {/* Right: QC panel */}
         <div className="w-80 bg-surface border-l border-[#1e293b] text-on-surface p-space-md flex flex-col gap-space-md overflow-y-auto">
+          <GeneralComments key={sid} store={comments} startOpen={isImage} noun={isImage ? "image" : "slide"} />
+          <SideTabs tab={sideTab} onChange={setSideTab} comments={comments.comments} />
+          {sideTab === "comments" && <CommentList key={`list-${sid}`} store={comments} activeId={activeComment} onGo={(c) => void goToComment(c)} isImage={isImage} />}
+          {/* Kept, not rebuilt: a model's suggestions stay as they are while comments are read. */}
+          <div className={`flex-col gap-space-md flex-1 ${sideTab === "objects" ? "flex" : "hidden"}`}>
           <h2 className="font-headline-sm text-headline-sm">Annotation & QC</h2>
 
           <div>
@@ -1294,13 +1340,7 @@ export function MainWorkspacePage() {
               </label>
               <Checkbox label="Unsure about this object" checked={selectedAnn.unsure} onChange={(v) => editAny(selectedAnn.id, { unsure: v }, "mark unsure")} />
               <Checkbox label="Flag this object" checked={selectedAnn.flagged} onChange={(v) => editAny(selectedAnn.id, { flagged: v }, "flag object")} />
-              <input
-                key={selectedAnn.id}
-                className="input"
-                placeholder="Note on this object..."
-                defaultValue={selectedAnn.notes ?? ""}
-                onBlur={(e) => e.target.value !== (selectedAnn.notes ?? "") && editAny(selectedAnn.id, { notes: e.target.value || null }, "edit note")}
-              />
+              <TargetComments key={selectedAnn.id} store={comments} target={{ annotationId: selectedAnn.id }} noun="annotation" />
               {selectedIsSlideLevel && (
                 <div className="flex items-center justify-between gap-space-sm text-label-sm text-on-surface-variant">
                   <span>Drawn on the whole slide; changes are saved there.</span>
@@ -1321,16 +1361,7 @@ export function MainWorkspacePage() {
             </div>
           )}
 
-          <div>
-            <div className="text-label-md text-on-surface-variant mb-1">Pathologist Field Notes</div>
-            <textarea
-              className="input h-20 resize-none"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              onBlur={() => persistPatchFields({ notes })}
-              placeholder="Clinical notes..."
-            />
-          </div>
+          {!isImage && !switching && <TargetComments key={patch.id} store={comments} target={{ patchId: patch.id }} noun="patch" />}
 
           <div className="flex flex-col gap-1.5">
             <div className="text-label-md text-on-surface-variant">Quality Assurance Flags</div>
@@ -1373,6 +1404,7 @@ export function MainWorkspacePage() {
                 Validate
               </button>
             </div>
+          </div>
           </div>
         </div>
       </div>

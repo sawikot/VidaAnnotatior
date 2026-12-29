@@ -499,6 +499,9 @@ export interface Slide {
   reviewed_patch_count?: number | null;
   /** Everything drawn on it, on the whole slide or in patches; only filled in by the project's slide list. */
   annotation_count?: number | null;
+  /** Comments anywhere on it (replies not counted), and those not resolved; only filled in by the project's slide list. */
+  comment_count?: number | null;
+  open_comment_count?: number | null;
   active_config_version_id: number | null;
 
   created_at: string;
@@ -576,6 +579,40 @@ export interface GeometryAnnotation {
   excluded: boolean;
   created_at: string;
   updated_at: string;
+}
+
+/** "slide": about the slide as a whole; "pin": one spot of it. */
+export type CommentKind = "slide" | "pin" | "patch" | "annotation";
+
+export interface CommentReply {
+  id: number;
+  text: string;
+  author: string | null;
+  created_at: string;
+  edited_at: string | null;
+  can_edit: boolean;
+  can_delete: boolean;
+}
+
+export interface SlideComment extends CommentReply {
+  slide_id: number;
+  kind: CommentKind;
+  patch_id: number | null;
+  patch_index: number | null;
+  annotation_id: number | null;
+  /** The patch or annotation it was made on is gone; it keeps its place. */
+  original_removed: boolean;
+  /** Level-0: the pin, or the box of the patch or annotation. Null for "slide". */
+  x: number | null;
+  y: number | null;
+  width: number | null;
+  height: number | null;
+  /** Made from the note box there was before comments: nobody recorded who wrote it. */
+  from_note: boolean;
+  resolved: boolean;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  replies: CommentReply[];
 }
 
 export interface ConfigUsage {

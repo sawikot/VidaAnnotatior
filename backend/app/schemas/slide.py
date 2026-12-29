@@ -46,6 +46,8 @@ class SlideOut(BaseModel):
     annotated_patch_count: int | None = None
     reviewed_patch_count: int | None = None
     annotation_count: int | None = None  # drawn on the whole slide or in its patches
+    comment_count: int | None = None  # anywhere on it, replies not counted
+    open_comment_count: int | None = None  # ...of those, not resolved
 
     created_at: datetime
     updated_at: datetime

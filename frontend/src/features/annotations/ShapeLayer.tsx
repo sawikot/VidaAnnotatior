@@ -23,6 +23,7 @@ import {
   type BrushChange,
   type BrushStroke,
 } from "../../utils/brush";
+import { pickShape } from "../../utils/pick";
 import { useAnnotationStore, type AnnotationTool } from "../../stores/annotationStore";
 import type { AnnotationClass, GeometryType } from "../../types/api";
 
@@ -52,6 +53,8 @@ interface Props {
   shapes: LayerShape[];
   /** The part of `shapes` to put on screen, when there are too many to draw. Tools still work on all of `shapes`. */
   drawnShapes?: LayerShape[];
+  /** Shapes painted by another layer (ShapeCanvas) that the Select tool can still pick up here. */
+  pickable?: LayerShape[];
   /** Shapes from the other view, shown faintly for context; pressing one calls `onBackgroundPress`. */
   background?: LayerShape[];
   onBackgroundPress?: (id: number) => void;
@@ -66,6 +69,8 @@ interface Props {
   onBrush?: (changes: BrushChange[]) => void;
   /** The class the brush paints with, where that is not the annotation class picked in the workspace. */
   brushClassId?: number | null;
+  /** The Comment tool was pressed at this spot. */
+  onPin?: (at: Point) => void;
   /** True while a gesture that started on this layer is in progress, so a viewer underneath can hold still. */
   gestureRef?: React.MutableRefObject<boolean>;
   /** Anything that changes when in-progress drawing should be abandoned (another image, another patch). */
@@ -110,6 +115,7 @@ export function ShapeLayer({
   tool,
   shapes,
   drawnShapes,
+  pickable,
   background = [],
   onBackgroundPress,
   classes,
@@ -120,6 +126,7 @@ export function ShapeLayer({
   onDeleteSelected,
   onBrush,
   brushClassId,
+  onPin,
   gestureRef,
   resetKey,
   fillOpacity,
@@ -134,6 +141,7 @@ export function ShapeLayer({
   const [cursor, setCursor] = useState<Point | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [edit, setEdit] = useState<EditState | null>(null);
+  const [overShape, setOverShape] = useState(false); // the pointer is on one of `pickable`
   const dragStart = useRef<Point | null>(null);
   const lastClick = useRef<LastClick | null>(null);
   /** The brush stroke being painted: whether it erases, and (adding) the shape it started on, if any. */
@@ -242,7 +250,13 @@ export function ShapeLayer({
     const pt = clampToSpace(localPoint(e));
 
     if (tool === "select") {
-      onSelect(null);
+      const hit = pickable && pickShape(pickable, localPoint(e), unit);
+      if (hit) beginEdit(e, hit, null);
+      else onSelect(null);
+      return;
+    }
+    if (tool === "comment") {
+      onPin?.(pt);
       return;
     }
     if (tool === "point") {
@@ -311,6 +325,7 @@ export function ShapeLayer({
       return;
     }
 
+    if (tool === "select" && pickable) setOverShape(pickShape(pickable, localPoint(e), unit) !== null);
     if (drawTool === "polygon" && drawPoints.length > 0) setCursor(clampToSpace(localPoint(e)));
     if (drawTool === "brush") {
       const at = localPoint(e);
@@ -504,7 +519,7 @@ export function ShapeLayer({
           width={width}
           height={height}
           fill="transparent"
-          style={{ cursor: tool === "select" ? "default" : "crosshair" }}
+          style={{ cursor: tool === "select" ? (overShape ? "move" : "default") : "crosshair" }}
           onPointerDown={handlePointerDown}
         />
       )}

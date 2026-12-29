@@ -407,8 +407,6 @@ export function SlideProcessingPage() {
             {patchArea === "annotations" && slide.width_l0 && slide.height_l0 && (
               <SlideAnnotationsOverlay
                 slideId={sid}
-                width={slide.width_l0}
-                height={slide.height_l0}
                 bbox={bbox}
                 scale={scale}
                 classes={config?.annotation_classes ?? []}

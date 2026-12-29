@@ -19,6 +19,7 @@ from app.api.deps import forbid_for_image_project, get_project_or_404, get_slide
 from app.core.config import get_settings
 from app.database.session import get_db
 from app.models.annotation import GeometryAnnotation
+from app.models.comment import Comment
 from app.models.config_version import ProjectConfigVersion
 from app.models.patch import Patch
 from app.models.project import Project
@@ -88,6 +89,13 @@ def list_slides(view: tuple[Session, Project] = Depends(project_view), scope: se
         .group_by(GeometryAnnotation.slide_id)
         .all()
     )
+    commented = {
+        slide_id: (total, total - int(resolved or 0))
+        for slide_id, total, resolved in db.query(Comment.slide_id, func.count(Comment.id), func.sum(Comment.resolved))
+        .join(Slide, Comment.slide_id == Slide.id)
+        .filter(Slide.project_id == project.id, Comment.parent_id.is_(None))
+        .group_by(Comment.slide_id)
+    }
     out = []
     for slide in slides:
         rows = dict(
@@ -100,6 +108,7 @@ def list_slides(view: tuple[Session, Project] = Depends(project_view), scope: se
         item.annotated_patch_count = rows.get("annotated", 0) + rows.get("reviewed", 0)
         item.reviewed_patch_count = rows.get("reviewed", 0)
         item.annotation_count = drawn.get(slide.id, 0)
+        item.comment_count, item.open_comment_count = commented.get(slide.id, (0, 0))
         out.append(item)
     return out
 
@@ -528,6 +537,7 @@ def delete_slide(slide: Slide = Depends(get_slide_or_404), db: Session = Depends
 
     # In bulk: a slide can have hundreds of thousands of patches, which the ORM cascade would load
     # one by one. Annotations first, as they point at patches.
+    db.query(Comment).filter(Comment.slide_id == slide.id).delete(synchronize_session=False)
     db.query(GeometryAnnotation).filter(GeometryAnnotation.slide_id == slide.id).delete(synchronize_session=False)
     db.query(Patch).filter(Patch.slide_id == slide.id).delete(synchronize_session=False)
     db.delete(slide)

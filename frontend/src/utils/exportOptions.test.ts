@@ -4,6 +4,7 @@ import {
   exportProblem,
   isCombinable,
   normalizeOptions,
+  onlyComments,
   optionsQuery,
   projectDownloadKind,
   selectionDownloadKind,
@@ -78,6 +79,20 @@ describe("projectDownloadKind (mirrors the server)", () => {
     expect(projectDownloadKind("wsi", "coco", opts({ combine: true }))).toBe("file");
     expect(projectDownloadKind("image", "coco", opts({ combine: false }))).toBe("zip");
     expect(projectDownloadKind("wsi", "geojson", opts({ combine: true }))).toBe("zip"); // not combinable
+  });
+
+  it("gives the comments of all slides as one file, whatever else is chosen", () => {
+    expect(projectDownloadKind("wsi", "comments", opts({ combine: false }))).toBe("file");
+    expect(selectionDownloadKind("wsi", ["comments"], opts(), 5)).toBe("file");
+    expect(selectionDownloadKind("wsi", ["coco", "comments"], opts(), 5)).toBe("zip");
+  });
+
+  it("needs no patches when only comments are wanted", () => {
+    expect(onlyComments(["comments"], opts())).toBe(true);
+    expect(summaryQuery(opts(), ["comments"])).toBe("?format=comments");
+    expect(onlyComments(["comments", "coco"], opts())).toBe(false);
+    expect(onlyComments(["comments"], opts({ content: "images" }))).toBe(false);
+    expect(onlyComments([], opts())).toBe(false);
   });
 
   it("knows which formats can be combined", () => {

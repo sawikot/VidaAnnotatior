@@ -34,6 +34,7 @@ from app.schemas.slide import (
     TissueRegionsOut,
 )
 from app.services import reader_cache
+from app.services.comments import rejoin_patches
 from app.services.geometry import validate_shape
 from app.services.patch_generator import generate_patch_grid
 from app.services.slide_annotation_reach import area_annotations, area_status, mark_patches_reached_by_slide_annotations, touched
@@ -273,6 +274,7 @@ def cut_grid(db: Session, slide: Slide, config: ProjectConfigVersion, spec: Grid
     # An uploaded (whole-slide) annotation belongs to no patch: mark the new patches it covers as annotated.
     db.flush()
     mark_patches_reached_by_slide_annotations(db, slide)
+    rejoin_patches(db, slide)
 
     return GeneratePatchesResponse(
         replaced_grids=replaced["grids"],

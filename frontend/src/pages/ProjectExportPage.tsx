@@ -22,6 +22,7 @@ import { gridKey } from "../utils/gridKey";
 import {
   DEFAULT_EXPORT_OPTIONS,
   normalizeOptions,
+  onlyComments,
   selectionDownloadKind,
   selectionProblem,
   type ExportOptions,
@@ -37,8 +38,9 @@ const JSON_FORMATS = EXPORT_FORMATS.filter((f) => f.ext !== ".csv");
 const CSV_FORMATS = EXPORT_FORMATS.filter((f) => f.ext === ".csv");
 
 /** Whether a slide can be exported with these options, and if not, why. */
-function readiness(slide: Slide, options: ExportOptions, isImage: boolean): string | null {
+function readiness(slide: Slide, options: ExportOptions, isImage: boolean, formats: string[]): string | null {
   if (slide.status === "error") return "Import failed";
+  if (onlyComments(formats, options)) return null;
   if (options.grid && !isImage) return slide.width_l0 ? null : "Not imported yet";
   if (!slide.active_config_version_id || !(slide.patch_count ?? 0)) return isImage ? "Not ready yet" : "No patches yet";
   return null;
@@ -117,9 +119,9 @@ export function ProjectExportPage() {
 
   const readyOf = useMemo(() => {
     const out = new Map<number, string | null>();
-    for (const s of slides ?? []) out.set(s.id, readiness(s, options, isImage));
+    for (const s of slides ?? []) out.set(s.id, readiness(s, options, isImage, formats));
     return out;
-  }, [slides, options, isImage]);
+  }, [slides, options, isImage, formats]);
   const ready = (slides ?? []).filter((s) => readyOf.get(s.id) === null);
   const selected = ready.filter((s) => chosen.has(s.id)); // what the download covers
   const selectedIds = selected.map((s) => s.id);

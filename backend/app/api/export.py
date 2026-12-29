@@ -59,8 +59,11 @@ def _suffix(options: ExportOptions) -> str:
     return scope + grid
 
 
-def _ready(db: Session, slide: Slide, options: ExportOptions) -> bool:
-    """Whether the slide can be exported: it has a grid -- or, with a custom grid, can be cut into one."""
+def _ready(db: Session, slide: Slide, options: ExportOptions, exporters: list | None = None) -> bool:
+    """Whether the slide can be exported: it has a grid -- or, with a custom grid, can be cut into one.
+    Comments alone need neither."""
+    if exporters and not options.with_images and all(e.about_slides for e in exporters):
+        return True
     if options.grid is not None:
         return bool(slide.width_l0) and slide.status != "error" and slide.project.project_type != "image"
     return _has_grid(db, slide)
@@ -92,12 +95,12 @@ def _stream(bundle: Bundle, filename: str) -> StreamingResponse:
 
 def _bundle(
     db: Session, slides: list[Slide], exporter, options: ExportOptions, *, combine: bool, label: str, skipped: list[dict] | None = None,
-    split_of: dict[int, str] | None = None, patch_split: dict | None = None,
+    split_of: dict[int, str] | None = None, patch_split: dict | None = None, all_slides: list[Slide] | None = None,
 ) -> Bundle:
     try:
         return build_bundle(
             db, slides, exporter, options, combine=combine, label=label,
-            max_images=get_settings().max_export_images, skipped_slides=skipped, split_of=split_of, patch_split=patch_split,
+            max_images=get_settings().max_export_images, skipped_slides=skipped, split_of=split_of, patch_split=patch_split, all_slides=all_slides,
         )
     except ExportTooLarge as exc:
         raise HTTPException(status_code=413, detail=str(exc)) from exc
@@ -123,7 +126,7 @@ def export_slide(
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     options = _options(patches, content, image_format, masks, None, grid, classify)
-    if not _ready(db, slide, options):
+    if not _ready(db, slide, options, [exporter]):
         raise HTTPException(status_code=422, detail="This slide has no patch grid yet; generate one, or choose a custom grid.")
 
     # The stored filename is user-supplied; keep the download name to safe characters
@@ -183,7 +186,7 @@ def export_project(
     options = _options(patches, content, image_format, masks, combine, grid, classify)
 
     slides = sorted((s for s in project.slides if scope is None or s.id in scope), key=lambda s: s.id)
-    ready = [s for s in slides if _ready(db, s, options)]
+    ready = [s for s in slides if _ready(db, s, options, [exporter])]
     skipped = [
         {"slide_id": s.id, "slide": s.filename, "reason": "No patch grid generated yet"} for s in slides if s not in ready
     ]
@@ -192,10 +195,10 @@ def export_project(
 
     slug = _safe_stem(project.slug, "project")
     wants_combined = options.combine if options.combine is not None else (project.project_type == "image" or options.with_images)
-    merged = wants_combined and exporter.mergeable
+    merged = (wants_combined or exporter.about_slides) and exporter.mergeable
 
     if options.with_images:
-        bundle = _bundle(db, ready, exporter, options, combine=bool(wants_combined), label=slug, skipped=skipped)
+        bundle = _bundle(db, ready, exporter, options, combine=bool(wants_combined), label=slug, skipped=skipped, all_slides=slides)
         return _stream(bundle, f"{slug}_{format_id}{_suffix(options)}_with_images.zip")
 
     results: list[tuple[Slide, object]] = []
@@ -312,7 +315,7 @@ def export_selection(
     exporters = _exporters(formats)
     options = _options(patches, content, image_format, masks, combine, grid, classify)
     chosen = _chosen_slides(project, _ids(slides, "slides"), scope)
-    ready = [s for s in chosen if _ready(db, s, options)]
+    ready = [s for s in chosen if _ready(db, s, options, exporters)]
     skipped = [{"slide_id": s.id, "slide": s.filename, "reason": "No patch grid generated yet"} for s in chosen if s not in ready]
     if not ready:
         raise HTTPException(status_code=422, detail="Nothing to export: none of the chosen slides has a patch grid yet.")
@@ -334,7 +337,7 @@ def export_selection(
     if len(exporters) == 1 and not options.with_images and not split:
         exporter = exporters[0]
         single = len(ready) == 1 and not skipped
-        if single or (wants_combined and exporter.mergeable):
+        if single or ((wants_combined or exporter.about_slides) and exporter.mergeable):
             try:
                 results = [exporter.export(db, s, options) for s in ready]
             except ValueError as exc:
@@ -348,7 +351,7 @@ def export_selection(
             )
 
     what = exporters[0].format_id if len(exporters) == 1 else "export"
-    bundle = _bundle(db, ready, exporters, options, combine=bool(wants_combined), label=slug, skipped=skipped, split_of=split_of, patch_split=patch_split)
+    bundle = _bundle(db, ready, exporters, options, combine=bool(wants_combined), label=slug, skipped=skipped, split_of=split_of, patch_split=patch_split, all_slides=chosen)
     tail = ("_with_images" if options.with_images else "") + ("_split" if split else "")
     return _stream(bundle, f"{slug}_{what}{_suffix(options)}{tail}.zip")
 
@@ -372,8 +375,9 @@ _BYTES_PER_PIXEL = {"jpg": 0.3, "png": 1.8}
 
 def _summary_out(db: Session, slides: list[Slide], options: ExportOptions, image_format: str, format_id: str | None = None) -> ExportSummaryOut:
     exporters = _exporters(format_id) if format_id else []  # formats decide which patches get images (classification)
+    ready = [s for s in slides if _ready(db, s, options, exporters)]
     try:
-        total = summarize(db, [s for s in slides if _ready(db, s, options)], options, exporters)
+        total = summarize(db, ready, options, exporters)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return ExportSummaryOut(

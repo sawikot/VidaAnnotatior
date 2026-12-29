@@ -33,6 +33,7 @@ from app.api.access import current_user
 from app.models.user import User
 from app.services import dataset_formats
 from app.services.slide_annotation_reach import mark_patches_reached_by_slide_annotations, sync_patches_with_slide_annotations
+from app.services.comments import follow_annotation, rejoin_annotation
 from app.services.annotation_import import FORMAT_NAMES, ImportFormatError, parse_annotation_file, shape_bounds
 from app.services.config_versioning import add_class
 from app.services.patch_grid import GridSpec
@@ -130,6 +131,7 @@ def create_slide_annotation(
     db.add(annotation)
     db.flush()
     mark_patches_reached_by_slide_annotations(db, slide)
+    rejoin_annotation(db, annotation)
     db.commit()
     db.refresh(annotation)
     return annotation
@@ -609,6 +611,8 @@ def create_patch_annotation(
     if patch.status == "unannotated":
         patch.status = "annotated"
 
+    db.flush()
+    rejoin_annotation(db, annotation)
     db.commit()
     db.refresh(annotation)
     return annotation
@@ -683,6 +687,9 @@ def update_annotation(
         setattr(annotation, field, value)
     if annotation.whole_patch and "class_id" in changes:
         on_fill_class_changed(db, annotation)  # a patch label's fill got another class: so does the label
+    if (annotation.coordinates_patch_local, annotation.coordinates_level0) != before:
+        db.flush()
+        follow_annotation(db, annotation)
 
     db.commit()
     db.refresh(annotation)

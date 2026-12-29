@@ -13,7 +13,7 @@ import {
 import { useAnnotationStore } from "../../stores/annotationStore";
 import { ClassChips, visibleByClass } from "./ClassChips";
 import { useUiStore } from "../../stores/uiStore";
-import type { ConfigVersion, GeometryAnnotation, GeometryType, Slide, Suggestion } from "../../types/api";
+import type { ConfigVersion, GeometryAnnotation, GeometryType, Slide, SlideComment, Suggestion } from "../../types/api";
 import type { Point } from "../../utils/coordinates";
 import type { BrushChange } from "../../utils/brush";
 import { shapeBounds } from "../../utils/shapes";
@@ -23,12 +23,18 @@ import { WsiViewer, type ViewportBbox } from "../viewer/WsiViewer";
 import { AnnotationModeSwitch, type AnnotationMode } from "./AnnotationModeSwitch";
 import { ToolOptions } from "./BrushOptions";
 import { ImportAnnotationsButton } from "./ImportAnnotationsButton";
-import { SuggestionOverlay } from "../suggestions/SuggestionOverlay";
 import { WsiSuggestionsPanel } from "../suggestions/WsiSuggestionsPanel";
-import { ShapeLayer } from "./ShapeLayer";
-import { HOTKEYS, PAN_TOOL, visibleTools } from "./tools";
+import { ShapeLayer, type LayerShape } from "./ShapeLayer";
+import { CommentComposer } from "../comments/CommentThread";
+import { CommentMarks } from "../comments/CommentMarks";
+import { CommentList, GeneralComments, SideTabs, TargetComments, type SideTab } from "../comments/CommentsPanel";
+import { markBox, type Mark } from "../comments/commentView";
+import { useFollowAnnotations, type SlideComments } from "../comments/useSlideComments";
+import { COMMENT_TOOL, HOTKEYS, PAN_TOOL, visibleTools } from "./tools";
 import { useAnnotationHistory } from "./useAnnotationHistory";
-import { ShapeMarkers, useViewCulling } from "./useViewCulling";
+import { useViewCulling } from "./useViewCulling";
+import { annotationStyle, colorByClass } from "./annotationStyle";
+import { ShapeCanvas } from "./ShapeCanvas";
 import { AnnotationList } from "./AnnotationList";
 
 /** Where to bring the view when the whole-slide mode opens: a patch's footprint, or a shape to select. */
@@ -43,6 +49,7 @@ interface Props {
   /** Shared with the patch view, which shows these projected into each patch. */
   slideAnnotations: GeometryAnnotation[];
   setSlideAnnotations: React.Dispatch<React.SetStateAction<GeometryAnnotation[]>>;
+  comments: SlideComments;
   focus: WsiFocus | null;
   onModeChange: (mode: AnnotationMode) => void;
   /** Open the patch a patch-drawn annotation belongs to, with that annotation selected. */
@@ -55,7 +62,7 @@ interface Props {
   onClassesCreated?: () => void;
 }
 
-type Fields = Partial<Pick<GeometryAnnotation, "type" | "class_id" | "unsure" | "flagged" | "notes" | "coordinates_level0">>;
+type Fields = Partial<Pick<GeometryAnnotation, "type" | "class_id" | "unsure" | "flagged" | "coordinates_level0">>;
 
 function isTyping(target: EventTarget | null): boolean {
   const el = target as HTMLElement | null;
@@ -67,7 +74,7 @@ function isTyping(target: EventTarget | null): boolean {
  * space -- and stored as they are, belonging to no patch. Annotations drawn in patches appear faintly
  * for context; the patch view shows these the same way, projected into each patch.
  */
-export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnnotations, focus, onModeChange, onOpenPatch, onReviewPatch, noPatches = false, onClassesCreated }: Props) {
+export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnnotations, comments, focus, onModeChange, onOpenPatch, onReviewPatch, noPatches = false, onClassesCreated }: Props) {
   const pushToast = useUiStore((s) => s.pushToast);
   const annotatorName = useAuthStore((s) => s.user?.name ?? "");
   const tool = useAnnotationStore((s) => s.tool);
@@ -80,7 +87,7 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
   const history = useAnnotationHistory();
 
   const classes = config.annotation_classes;
-  const tools = useMemo(() => [PAN_TOOL, ...visibleTools(config.enabled_tools)], [config.enabled_tools]);
+  const tools = useMemo(() => [PAN_TOOL, ...visibleTools(config.enabled_tools), COMMENT_TOOL], [config.enabled_tools]);
   const width = slide.width_l0 ?? 0;
   const height = slide.height_l0 ?? 0;
 
@@ -96,6 +103,13 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
   const viewerRef = useRef<OpenSeadragon.Viewer | null>(null);
   const [viewerReady, setViewerReady] = useState(false);
   const gestureRef = useRef(false);
+
+  const [sideTab, setSideTab] = useState<SideTab>("objects");
+  const [activeComment, setActiveComment] = useState<number | null>(null);
+  const [newPin, setNewPin] = useState<Point | null>(null); // where a comment is being written, not posted yet
+  const [showComments, setShowComments] = useState(true);
+  const markAt = useRef<(at: Point) => Mark | null>(() => null);
+  useFollowAnnotations(comments, slideAnnotations, patchDrawn);
 
   // Space held = pan, whatever tool is picked. The viewer asks (through blockPan) before each drag.
   const effectiveTool = spaceHeld ? "pan" : tool;
@@ -136,12 +150,34 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
     return [...inPatches, ...own];
   }, [slideAnnotations, patchDrawn, showPatchDrawn, hiddenClassIds]);
   const culled = useViewCulling(shapes, bbox, scale, selectedId);
+  // The selected shape is SVG, with its handles; all the others are painted on a canvas (see ShapeCanvas).
+  const painted = useMemo(() => culled.detailed.filter((s) => s.id !== selectedId), [culled.detailed, selectedId]);
+  const editable = useMemo(() => culled.detailed.filter((s) => s.id === selectedId), [culled.detailed, selectedId]);
+  const colorOf = useMemo(() => colorByClass(classes), [classes]);
+  const styleOf = useMemo(() => {
+    const color = colorByClass(classes, "#38bdf8");
+    return (s: LayerShape) => annotationStyle(s, color(s.class_id));
+  }, [classes]);
+  const suggested = useMemo(
+    () =>
+      suggestions
+        .filter((s) => s.type !== "patch_label" && (s.coordinates_level0?.length ?? 0) >= 3)
+        .map((s) => ({ id: s.id, type: "polygon" as const, points: s.coordinates_level0 as Point[], class_id: s.class_id, score: s.score })),
+    [suggestions],
+  );
+  const culledSuggestions = useViewCulling(suggested, bbox, scale, null);
+  const suggestionStyle = useCallback(
+    (s: { class_id: number | null; score: number }) => ({ color: colorOf(s.class_id), fillOpacity: 0, dash: [6, 4], halo: true, tag: `${Math.round(s.score * 100)}%` }),
+    [colorOf],
+  );
   const isPatchDrawn = (id: number | null) => patchDrawn.some((a) => a.id === id);
   const selected = slideAnnotations.find((a) => a.id === selectedId) ?? patchDrawn.find((a) => a.id === selectedId) ?? null;
   const selectedInPatch = selected != null && selected.patch_id != null;
 
   useEffect(() => {
     setTool("pan"); // start on the safe tool: a stray drag must move the view, not draw
+    setNewPin(null);
+    setActiveComment(null);
     let cancelled = false;
     setPatchDrawn([]);
     setPatchLoading(0);
@@ -198,6 +234,40 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
     },
     [setTool],
   );
+
+  // ---- comments
+  function openComment(id: number) {
+    setSideTab("comments");
+    setActiveComment(id);
+  }
+
+  function openMark(mark: Mark) {
+    const box = markBox(mark);
+    const viewer = viewerRef.current;
+    const closeUp = viewer !== null && viewer.viewport.getZoom(true) >= viewer.viewport.getMaxZoom() * 0.95;
+    // Neighbours put together because they are too close to tell apart from here: come closer.
+    if (mark.mixed && !closeUp) fitRect(box.x, box.y, Math.max(box.width, 100), Math.max(box.height, 100));
+    else openComment(mark.comments.find((c) => !c.resolved)?.id ?? mark.comments[0].id);
+  }
+
+  function placePin(at: Point) {
+    const there = markAt.current(at);
+    if (there) return openMark(there);
+    setShowComments(true);
+    setSideTab("comments");
+    setActiveComment(null);
+    setNewPin(at);
+  }
+
+  function goToComment(c: SlideComment) {
+    setActiveComment(c.id);
+    setShowComments(true);
+    if (c.x == null || c.y == null) return;
+    const shape = c.annotation_id != null ? (slideAnnotations.find((a) => a.id === c.annotation_id) ?? patchDrawn.find((a) => a.id === c.annotation_id)) : undefined;
+    if (shape) return pickFromList(shape);
+    const [w, h] = [Math.max(c.width ?? 0, c.kind === "pin" ? 1000 : 200), Math.max(c.height ?? 0, c.kind === "pin" ? 1000 : 200)];
+    fitRect(c.x + (c.width ?? 0) / 2 - w / 2, c.y + (c.height ?? 0) / 2 - h / 2, w, h);
+  }
 
   // ---- saving
   async function guarded(label: string, work: () => Promise<void>) {
@@ -439,6 +509,7 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
             <div className="w-px h-6 bg-slate-700 mx-1" />
             <ToggleChip label="Patch grid" checked={showGrid} onChange={setShowGrid} />
             <ToggleChip label={patchLoading != null ? `Patch annotations (loading ${patchLoading}…)` : `Patch annotations (${patchDrawn.length})`} checked={showPatchDrawn} onChange={setShowPatchDrawn} />
+            <ToggleChip label="Comments" checked={showComments} onChange={setShowComments} />
           </div>
 
           <ToolOptions tool={tool} />
@@ -461,17 +532,22 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
               }}
             >
               {showGrid && <PatchGridOverlay slideId={slide.id} bbox={bbox} />}
-              <ShapeMarkers markers={culled.markers} classes={classes} size={culled.markerSize} />
+              <ShapeCanvas box={culled.box} scale={culled.scale} shapes={painted} styleOf={styleOf} markers={culled.markers} markerSize={culled.markerSize} markerColor={colorOf} />
               <ShapeLayer
                 width={width}
                 height={height}
                 scale={scale}
                 tool={effectiveTool}
                 shapes={shapes}
-                drawnShapes={culled.detailed}
+                drawnShapes={editable}
+                pickable={painted}
                 classes={classes}
                 selectedId={selectedId}
-                onSelect={setSelectedId}
+                onSelect={(id) => {
+                  setSelectedId(id);
+                  if (id !== null) setSideTab("objects"); // where it is edited
+                }}
+                onPin={placePin}
                 onShapeComplete={createShape}
                 onShapeEdit={(id, points) => editAnnotation(id, { coordinates_level0: points }, "edit shape")}
                 onDeleteSelected={deleteSelected}
@@ -479,7 +555,18 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
                 gestureRef={gestureRef}
                 resetKey={slide.id}
               />
-              <SuggestionOverlay suggestions={suggestions} classes={classes} scale={scale} space="level0" />
+              <CommentMarks
+                comments={showComments ? comments.comments : NO_COMMENTS}
+                scale={scale}
+                activeId={activeComment}
+                draft={newPin}
+                pressable={effectiveTool === "pan" || effectiveTool === "select"}
+                onOpen={openMark}
+                markAt={markAt}
+              />
+              {suggested.length > 0 && (
+                <ShapeCanvas box={culledSuggestions.box} scale={culledSuggestions.scale} shapes={culledSuggestions.detailed} styleOf={suggestionStyle} markers={culledSuggestions.markers} markerSize={culledSuggestions.markerSize} markerColor={colorOf} />
+              )}
             </WsiViewer>
             </div>
             <div className="absolute top-3 left-3 z-10 px-space-sm py-1 rounded bg-black/50 text-label-sm text-slate-300 pointer-events-none">
@@ -491,6 +578,36 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
 
         {/* Right: objects + editor */}
         <div className="w-80 bg-surface border-l border-[#1e293b] text-on-surface p-space-md flex flex-col gap-space-md overflow-y-auto">
+          <GeneralComments key={slide.id} store={comments} startOpen />
+          <SideTabs tab={sideTab} onChange={setSideTab} comments={comments.comments} />
+          {sideTab === "comments" && (
+            <CommentList key={`list-${slide.id}`} store={comments} activeId={activeComment} onGo={goToComment}>
+              {newPin && (
+                <div className="rounded bg-surface-container-low p-space-sm flex flex-col gap-1" data-testid="new-pin">
+                  <div className="text-label-sm text-on-surface-variant font-mono">
+                    Pin at X={Math.round(newPin[0]).toLocaleString()} Y={Math.round(newPin[1]).toLocaleString()}
+                  </div>
+                  <CommentComposer
+                    key={newPin.join()}
+                    placeholder="Comment on this spot..."
+                    autoFocus
+                    onCancel={() => setNewPin(null)}
+                    onPost={async (text) => {
+                      const made = await comments.add({ kind: "pin", text, x: newPin[0], y: newPin[1] });
+                      if (made) {
+                        setNewPin(null);
+                        setActiveComment(made.id);
+                        setTool("pan"); // the next click must not place another
+                      }
+                      return made;
+                    }}
+                  />
+                </div>
+              )}
+            </CommentList>
+          )}
+          {/* Kept, not rebuilt: a model's suggestions stay as they are while comments are read. */}
+          <div className={`flex-col gap-space-md ${sideTab === "objects" ? "flex" : "hidden"}`}>
           <h2 className="font-headline-sm text-headline-sm">Whole-slide annotations</h2>
           <p className="text-body-sm text-on-surface-variant">
             Drawn on the slide itself and stored in Level-0 pixels, so they are not tied to any patch. Patch views show them too.
@@ -565,13 +682,7 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
                 <input type="checkbox" className="w-4 h-4" checked={selected.flagged} onChange={(e) => editAnnotation(selected.id, { flagged: e.target.checked }, "flag object")} />
                 Flag this object
               </label>
-              <input
-                key={selected.id}
-                className="input"
-                placeholder="Note on this object..."
-                defaultValue={selected.notes ?? ""}
-                onBlur={(e) => e.target.value !== (selected.notes ?? "") && editAnnotation(selected.id, { notes: e.target.value || null }, "edit note")}
-              />
+              <TargetComments key={selected.id} store={comments} target={{ annotationId: selected.id }} noun="annotation" />
               {selectedInPatch && (
                 <div className="flex items-center justify-between gap-space-sm text-label-sm text-on-surface-variant">
                   <span>Drawn in patch {selected.patch_id}; it stays inside that patch.</span>
@@ -588,12 +699,14 @@ export function WsiAnnotationView({ slide, config, slideAnnotations, setSlideAnn
               </p>
             </div>
           )}
-
+          </div>
         </div>
       </div>
     </div>
   );
 }
+
+const NO_COMMENTS: SlideComment[] = [];
 
 function ToggleChip({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
   return (

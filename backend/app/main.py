@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 
-from app.api import annotations, auth, configs, dataset_import, export, images, patches, processing, projects, recipes, slides, splits, suggestions, system, training, versions
+from app.api import annotations, auth, comments, configs, dataset_import, export, images, patches, processing, projects, recipes, slides, splits, suggestions, system, training, versions
 from app.api.access import authorize
 from app.core.config import get_settings
 from app.database.session import SessionLocal, init_db
@@ -22,7 +22,7 @@ app = FastAPI(title=settings.app_name)
 
 
 class AnnotationGZip:
-    """Gzips annotation lists, which are large JSON (long outlines compress 5-10x). Only those routes:
+    """Gzips annotation and comment lists, which are large JSON (long outlines compress 5-10x). Only those routes:
     tiles and downloads are already compressed, and gzipping them again would only cost CPU."""
 
     def __init__(self, app) -> None:  # Starlette passes it as app=
@@ -30,7 +30,7 @@ class AnnotationGZip:
         self.gzip = GZipMiddleware(app, minimum_size=2048, compresslevel=5)
 
     async def __call__(self, scope, receive, send) -> None:
-        if scope["type"] == "http" and scope["path"].endswith("annotations"):
+        if scope["type"] == "http" and scope["path"].endswith(("annotations", "comments")):
             await self.gzip(scope, receive, send)
         else:
             await self.inner(scope, receive, send)
@@ -95,7 +95,7 @@ app.include_router(system.router, prefix=settings.api_prefix)  # administrators 
 app.include_router(recipes.router, prefix=settings.api_prefix)  # everyone reads; administrators change
 for trainer_routes in (training.trainer_router, suggestions.trainer_router, recipes.trainer_router):  # the trainer program, by its secret
     app.include_router(trainer_routes, prefix=settings.api_prefix)
-for module in (projects, configs, slides, processing, patches, annotations, export, images, splits, training, suggestions, versions, dataset_import):
+for module in (projects, configs, slides, processing, patches, annotations, comments, export, images, splits, training, suggestions, versions, dataset_import):
     app.include_router(module.router, prefix=settings.api_prefix, dependencies=[Depends(authorize)])
 
 

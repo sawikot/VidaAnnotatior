@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { MaterialIcon } from "../../components/MaterialIcon";
 import { listSlides, thumbnailUrl } from "../../services/api";
-import type { Slide } from "../../types/api";
+import type { Slide, SlideComment } from "../../types/api";
 import { visibleRange } from "../../utils/annotationPreview";
 
 const ROW_HEIGHT = 64;
@@ -14,7 +14,7 @@ const OPEN_KEY = "slideSidebarOpen";
  * and move to another. Only the rows on screen exist, and a row asks for its picture only once it has
  * stayed on screen a moment, so a project of thousands of slides scrolls as smoothly as one of ten.
  */
-export function SlideSidebar({ projectId, currentId }: { projectId: number; currentId: number }) {
+export function SlideSidebar({ projectId, currentId, currentComments }: { projectId: number; currentId: number; /** The open slide's, so its count follows what is written. */ currentComments: SlideComment[] }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(() => localStorage.getItem(OPEN_KEY) === "1"); // hidden unless opened
   const [slides, setSlides] = useState<Slide[] | null>(null);
@@ -38,8 +38,10 @@ export function SlideSidebar({ projectId, currentId }: { projectId: number; curr
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return !slides ? [] : q ? slides.filter((s) => s.filename.toLowerCase().includes(q)) : slides;
-  }, [slides, query]);
+    const counts = { comment_count: currentComments.length, open_comment_count: currentComments.filter((c) => !c.resolved).length };
+    const live = (slides ?? []).map((s) => (s.id === currentId ? { ...s, ...counts } : s));
+    return q ? live.filter((s) => s.filename.toLowerCase().includes(q)) : live;
+  }, [slides, query, currentId, currentComments]);
 
   if (!open) {
     return (
@@ -131,13 +133,29 @@ const SlideRow = memo(function SlideRow({ slide, top, current, onOpen }: { slide
       <SlidePicture slide={slide} className="w-12 h-12" />
       <span className="flex-1 min-w-0">
         <span className="block truncate text-label-md text-slate-200">{slide.filename}</span>
-        <span className="block text-label-sm text-slate-500 truncate">
+        <span className="flex items-center gap-1.5 text-label-sm text-slate-500">
+          <CommentCount slide={slide} />
+          <span className="truncate">
           {slide.annotation_count != null ? `${slide.annotation_count.toLocaleString()} annotations` : slide.status.replace(/_/g, " ")}
+          </span>
         </span>
       </span>
     </button>
   );
 });
+
+/** How many comments a slide has, brighter while some are not resolved. Nothing when it has none. */
+export function CommentCount({ slide }: { slide: Slide }) {
+  const total = slide.comment_count ?? 0;
+  const open = slide.open_comment_count ?? 0;
+  if (total === 0) return null;
+  return (
+    <span className={`flex items-center gap-0.5 shrink-0 ${open > 0 ? "text-amber-500" : ""}`} title={`${total} comment${total === 1 ? "" : "s"}, ${open} not resolved`} data-testid="comment-count">
+      <MaterialIcon name="chat_bubble" className="!text-[13px]" />
+      {total.toLocaleString()}
+    </span>
+  );
+}
 
 /** A small picture of a whole slide, asked for only once it has stayed on screen a moment. A slide that
  * failed to import, or whose picture cannot be made, shows an icon instead. */

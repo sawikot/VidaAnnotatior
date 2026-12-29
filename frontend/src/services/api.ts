@@ -25,6 +25,7 @@ import type {
   RecipeDetail,
   Slide,
   SlideBatchImportResult,
+  SlideComment,
   SlideSuggestState,
   SplitName,
   SplitSettings,
@@ -513,6 +514,22 @@ export const updateAnnotation = (
   }>,
 ) => request<GeometryAnnotation>(`/annotations/${id}`, { method: "PUT", body: JSON.stringify(payload) });
 export const deleteAnnotation = (id: number) => request<void>(`/annotations/${id}`, { method: "DELETE" });
+
+// ---- Comments ----
+export type NewComment =
+  | { kind: "slide"; text: string }
+  | { kind: "pin"; text: string; x: number; y: number }
+  | { kind: "patch"; text: string; patch_id: number }
+  | { kind: "annotation"; text: string; annotation_id: number };
+export const listComments = (slideId: number) => request<SlideComment[]>(`/slides/${slideId}/comments`);
+export const createComment = (slideId: number, payload: NewComment) =>
+  request<SlideComment>(`/slides/${slideId}/comments`, { method: "POST", body: JSON.stringify(payload) });
+/** These answer with the whole thread. */
+export const replyToComment = (id: number, text: string) =>
+  request<SlideComment>(`/comments/${id}/replies`, { method: "POST", body: JSON.stringify({ text }) });
+export const updateComment = (id: number, payload: { text?: string; resolved?: boolean }) =>
+  request<SlideComment>(`/comments/${id}`, { method: "PUT", body: JSON.stringify(payload) });
+export const deleteComment = (id: number) => request<void>(`/comments/${id}`, { method: "DELETE" });
 
 export interface ImportAnnotationsResult {
   total: number;

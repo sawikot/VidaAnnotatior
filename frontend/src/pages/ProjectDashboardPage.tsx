@@ -7,7 +7,7 @@ import { EditProjectModal } from "../features/projects/EditProjectModal";
 import { AddSlideModal } from "../features/slides/AddSlideModal";
 import { DatasetImportModal } from "../features/import/DatasetImportModal";
 import { DeleteSlideModal, type DeleteTarget } from "../features/slides/DeleteSlideModal";
-import { SlidePicture } from "../features/slides/SlideSidebar";
+import { CommentCount, SlidePicture } from "../features/slides/SlideSidebar";
 import { ProjectChecklist } from "../features/projects/ProjectChecklist";
 import { VersionsPanel } from "../features/versions/VersionsPanel";
 import { slideNextStep } from "../utils/nextStep";
@@ -354,7 +354,7 @@ function SlideRow({ slide, projectId, onDelete }: { slide: Slide; projectId: num
   const canAnnotate = ["patches_generated", "annotating", "reviewed"].includes(slide.status);
   const hasPatches = canAnnotate && (slide.patch_count ?? 0) > 0;
   // Exportable with patches, or -- cut at export time -- once something is drawn on the whole slide.
-  const canExport = slide.status !== "error" && (hasPatches || (slide.annotation_count ?? 0) > 0);
+  const canExport = slide.status !== "error" && (hasPatches || (slide.annotation_count ?? 0) > 0 || (slide.comment_count ?? 0) > 0);
   const next = slideNextStep(slide);
   const open = (page: string) =>
     navigate(page === "export" ? `/projects/${projectId}/export?slides=${slide.id}` : `/projects/${projectId}/slides/${slide.id}/${page}`);
@@ -384,7 +384,10 @@ function SlideRow({ slide, projectId, onDelete }: { slide: Slide; projectId: num
         {slide.tissue_coverage_pct != null ? `${slide.tissue_coverage_pct}%` : "--"}
       </td>
       <td className="px-space-md py-space-sm">
-        <StatusPill status={slide.status} />
+        <div className="flex items-center gap-1.5 text-label-sm text-on-surface-variant">
+          <StatusPill status={slide.status} />
+          <CommentCount slide={slide} />
+        </div>
         {slide.status === "error" && <div className="text-body-sm text-error mt-1">{slide.error_message}</div>}
       </td>
       <td className="px-space-md py-space-sm">

@@ -24,6 +24,7 @@ def init_db() -> None:
     from app.database.base import Base
     from app.models import (  # noqa: F401
         annotation,
+        comment,
         config_version,
         patch,
         project,
@@ -54,6 +55,7 @@ def init_db() -> None:
     _link_patch_labels()
     _upgrade_enabled_tools()
     _allow_slide_level_annotations()
+    _carry_notes_into_comments()
     # _thin_stored_outlines runs after startup, in the background (main.py): on a large database it takes
     # minutes, and the server must answer meanwhile (the updater gives a new version 240 s to respond).
 
@@ -332,6 +334,31 @@ def _allow_slide_level_annotations(bind=None) -> None:
             raw.isolation_level = original_isolation
         finally:
             raw.close()
+
+
+def _carry_notes_into_comments(bind=None) -> int:
+    """Once: every note on a patch or an annotation becomes the first comment there (services/comments.py).
+    A project with nothing unsaved stays so: its versions get the same comments when they are opened.
+    Returns how many comments were made."""
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session as OrmSession
+
+    from app.models.project import Project
+    from app.services import versioning
+    from app.services.comments import carry_over_notes
+
+    marker = {"n": "notes_into_comments"}
+    with OrmSession(bind or engine) as db:
+        db.execute(text("CREATE TABLE IF NOT EXISTS app_migrations (name VARCHAR(100) PRIMARY KEY)"))
+        if db.execute(text("SELECT 1 FROM app_migrations WHERE name = :n"), marker).first():
+            return 0
+        saved = [p for p in db.query(Project).filter(Project.saved_state.isnot(None)) if not versioning.has_unsaved_changes(db, p)]
+        made = carry_over_notes(db)
+        for project in saved if made else []:
+            project.saved_state = versioning.working_state(db, project)
+        db.execute(text("INSERT INTO app_migrations (name) VALUES (:n)"), marker)
+        db.commit()  # all of it or nothing: stopped part-way, it starts over next time
+    return made
 
 
 def _thin_stored_outlines(bind=None, batch: int = 2000) -> int:

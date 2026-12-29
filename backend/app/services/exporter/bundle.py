@@ -9,6 +9,7 @@ Layout::
                                  -- patch classification: images/<class>/<name>, beside labels.csv
     masks/<name>.png             optional label masks, same size as the images
     mask_classes.json            optional: pixel value -> class name for the masks
+    comments.csv                 optional: what people wrote, for all the slides together
     manifest.json                what was written, and anything that had to be skipped
 
 With a train / val / test split, each set is a dataset of its own with that layout, in its own
@@ -70,6 +71,7 @@ def _image_plan(data, exporters: list[Exporter], options: ExportOptions) -> dict
     an image and a classified one sits in its class folder -- each annotation file names its images by
     exactly the path written into the ZIP."""
     drawable = [p for p in data.patches if not p.excluded]
+    exporters = [e for e in exporters if not e.about_slides]  # these have no say in the images
     folders: dict[int, str] = {}
     wants_all = not exporters
     for exporter in exporters:
@@ -119,15 +121,18 @@ def build_bundle(
     skipped_slides: list[dict] | None = None,
     split_of: dict[int, str] | None = None,
     patch_split: dict | None = None,
+    all_slides: list[Slide] | None = None,
 ) -> Bundle:
     """Write the ZIP for ``slides`` into a temporary file (deleted when closed).
 
     ``exporter`` may be several formats; each writes its own annotation file(s). Patch images are
     written only with ``options.content == "images"``. ``split_of`` (slide id -> train | val | test |
     unassigned) writes each set into a folder of its own; so does ``patch_split`` (a random split by
-    patch, see services/dataset_split.py), with every slide's patches dealt out between the sets."""
-    exporters = _as_list(exporter)
-    several = len(exporters) > 1
+    patch, see services/dataset_split.py), with every slide's patches dealt out between the sets. Formats about the slides themselves (the
+    comments) are written once, for ``all_slides``: ``slides`` and those left out for having no patches."""
+    chosen = _as_list(exporter)
+    several = len(chosen) > 1
+    exporters = [e for e in chosen if not e.about_slides]
     # (folder prefix, its slides, the options its patches are chosen by): one group holding
     # everything, or one per set of the split.
     groups: list[tuple[str, list[Slide], ExportOptions]] = [("", slides, options)]
@@ -196,6 +201,12 @@ def build_bundle(
                         archive.writestr(name, body)
                         files.append({"slide_id": slide.id, "slide": slide.filename, "format": exp.format_id, "file": name, "bytes": len(body)})
 
+            for exp in (e for e in chosen if e.about_slides):
+                covered = all_slides if all_slides is not None else slides
+                body = exp.render(exp.merge([exp.export(db, slide, options) for slide in covered])).encode("utf-8")
+                archive.writestr(exp.bundle_name, body)
+                files.append({"file": exp.bundle_name, "format": exp.format_id, "slides": len(covered), "bytes": len(body)})
+
             # -------- images (and masks)
             class_index: dict[int, int] = {}
             if options.with_images and options.masks:
@@ -242,7 +253,7 @@ def build_bundle(
 
             manifest = {
                 "label": label,
-                "format": ",".join(e.format_id for e in exporters) if several else exporters[0].format_id,
+                "format": ",".join(e.format_id for e in chosen) if several else chosen[0].format_id,
                 "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "options": {
                     "patches": options.patch_scope,

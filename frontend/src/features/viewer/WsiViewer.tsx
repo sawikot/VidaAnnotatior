@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { MaterialIcon } from "../../components/MaterialIcon";
 import { dziUrl } from "../../services/api";
+import { ViewerContext } from "./viewerContext";
 
 export interface ViewportBbox {
   x0: number;
@@ -52,10 +53,12 @@ export function WsiViewer({
   const viewerRef = useRef<OpenSeadragon.Viewer | null>(null);
   const overlayElRef = useRef<HTMLDivElement>(document.createElement("div"));
   const [contentSize, setContentSize] = useState<{ w: number; h: number } | null>(null);
+  const [openViewer, setOpenViewer] = useState<OpenSeadragon.Viewer | null>(null);
 
   useEffect(() => {
     if (!containerRef.current) return;
     setContentSize(null);
+    setOpenViewer(null);
 
     const viewer = OpenSeadragon({
       element: containerRef.current,
@@ -89,6 +92,7 @@ export function WsiViewer({
       );
       viewer.addOverlay({ element: overlayElRef.current, location: rect });
       setContentSize({ w: size.x, h: size.y });
+      setOpenViewer(viewer);
       onViewerReady?.(viewer);
       reportViewport();
     });
@@ -118,7 +122,20 @@ export function WsiViewer({
     viewer.addHandler("animation", reportViewport);
     viewer.addHandler("resize", reportViewport);
 
+    // When the browser resets the graphics card (or drops a hidden tab's canvases) the slide's canvas comes
+    // back empty and nothing asks for it to be painted again: the slide would stay black until the next move.
+    const container = containerRef.current;
+    const repaint = () => {
+      if (document.visibilityState !== "visible") return;
+      viewer.forceRedraw();
+      viewer.navigator?.forceRedraw();
+    };
+    container.addEventListener("contextrestored", repaint, true); // does not bubble: caught on the way down
+    document.addEventListener("visibilitychange", repaint);
+
     return () => {
+      container.removeEventListener("contextrestored", repaint, true);
+      document.removeEventListener("visibilitychange", repaint);
       viewer.destroy();
       viewerRef.current = null;
     };
@@ -129,6 +146,7 @@ export function WsiViewer({
     <div ref={containerRef} className={`relative bg-[#0f172a] ${className}`}>
       {contentSize &&
         createPortal(
+          <ViewerContext.Provider value={openViewer}>
           <svg
             viewBox={`0 0 ${contentSize.w} ${contentSize.h}`}
             width="100%"
@@ -137,7 +155,8 @@ export function WsiViewer({
             style={{ display: "block", overflow: "visible" }}
           >
             {children}
-          </svg>,
+          </svg>
+          </ViewerContext.Provider>,
           overlayElRef.current,
         )}
       {showControls && contentSize && (

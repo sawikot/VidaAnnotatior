@@ -272,6 +272,9 @@ class Exporter(ABC):
     mergeable: bool = False
     # In a ZIP with images: the name of the one annotation file, at the top (None: annotations/<slide>_<format>).
     bundle_name: str | None = None
+    # About slides rather than their patches (the comments): needs no patch grid, ignores which patches
+    # were chosen, and is always one file for all slides, at the top of a ZIP.
+    about_slides: bool = False
 
     def image_folders(self, data: ExportData, options: ExportOptions) -> dict[int, str] | None:
         """With images: patch id -> folder under images/ for the patches that get one. None (the

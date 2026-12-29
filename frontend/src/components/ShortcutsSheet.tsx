@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useLocation, useSearchParams } from "react-router-dom";
-import { PAN_TOOL, TOOLS } from "../features/annotations/tools";
+import { COMMENT_TOOL, PAN_TOOL, TOOLS } from "../features/annotations/tools";
 import { useUiStore } from "../stores/uiStore";
 import { MaterialIcon } from "./MaterialIcon";
 import { Modal } from "./primitives";
@@ -58,6 +58,7 @@ const SECTIONS: Section[] = [
       [[PAN_TOOL.key], "Pan tool: dragging moves around the slide"],
       [["Hold Space"], "Move around with any tool"],
       ...toolRows(),
+      [[COMMENT_TOOL.key], "Comment on a spot of the slide"],
       [["1", "...", "9"], "Pick a diagnostic class"],
       [["Wheel"], "Zoom"],
       ...BRUSH,

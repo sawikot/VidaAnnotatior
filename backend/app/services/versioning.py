@@ -1,8 +1,8 @@
 """Versions of a project's work.
 
 The tables always hold one state of a project: the one being worked on. **Saving a version** writes
-that state -- settings and classes, the slides with their tissue, every patch, annotation and
-suggestion -- to a file of its own, which is never changed afterwards. **Opening a version** replaces
+that state -- settings and classes, the slides with their tissue, every patch, annotation,
+suggestion and comment -- to a file of its own, which is never changed afterwards. **Opening a version** replaces
 what is in the tables with what that file holds, so the rest of the app only ever sees the version
 that is open, and work goes on from it: saving again makes a new version whose parent is the one that
 was open (versions form a tree).
@@ -10,7 +10,7 @@ was open (versions form a tree).
 A version's files, in ``<storage>/<project id>/_versions/<version id>/``:
 
 * ``state.jsonl.gz`` -- one ``[kind, row]`` per line, in the order they are put back: header,
-  project, config, class, slide, patch, annotation, suggestion;
+  project, config, class, slide, patch, annotation, suggestion, comment, reply;
 * ``masks/`` -- the slides' tissue masks as they were (they are remade whenever tissue is edited).
 
 Slide files themselves are not copied: a slide's pixels never change. A slide removed from the work
@@ -40,6 +40,7 @@ from sqlalchemy.orm import Session
 
 from app.database.base import Base
 from app.models.annotation import GeometryAnnotation
+from app.models.comment import Comment
 from app.models.config_version import AnnotationClass, ProjectConfigVersion
 from app.models.patch import Patch
 from app.models.project import Project
@@ -48,10 +49,11 @@ from app.models.training import Suggestion, TrainedModel
 from app.models.user import ProjectMember, ProjectMemberSlide, User
 from app.models.version import ProjectVersion
 from app.services import project_storage, reader_cache
+from app.services.comments import carry_over_notes
 from app.services.deepzoom_service import purge_slide_tiles
 from app.services.tissue_mask import auto_mask_name, final_mask_name
 
-FORMAT = 1
+FORMAT = 2  # 2: comments; what format 1 holds as notes becomes comments when it is opened
 _BATCH = 500  # rows put back at a time; also how many ids one "is it taken?" question names
 
 # Not the version's to restore: they say which row it is, not what state it is in.
@@ -128,6 +130,9 @@ def working_state(db: Session, project: Project) -> str:
         # Every change made through the app stamps the row's updated_at; a removal changes the count.
         count, top_id, changed = db.execute(select(func.count(model.id), func.max(model.id), func.max(model.updated_at)).where(where)).one()
         parts.append([count, top_id, str(changed)])
+    comments = db.execute(select(func.count(Comment.id), func.max(Comment.id), func.max(Comment.updated_at)).where(Comment.slide_id.in_(slides))).one()
+    if comments[0]:  # left out when there are none, so work saved before there were comments still reads as saved
+        parts.append(["comments", comments[0], comments[1], str(comments[2])])
     return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()
 
 
@@ -184,6 +189,11 @@ def _write_snapshot(db: Session, project: Project, folder: Path, storage_root: P
         for row in _rows(db, Suggestion, Suggestion.slide_id.in_(slides)):
             put("suggestion", row)
             summary["suggestions"] += row["status"] == "pending"
+        # Replies after every comment they can hang from, whatever ids those get when they are put back.
+        for row in _rows(db, Comment, Comment.slide_id.in_(slides), Comment.parent_id.is_(None)):
+            put("comment", row)
+        for row in _rows(db, Comment, Comment.slide_id.in_(slides), Comment.parent_id.isnot(None)):
+            put("reply", row)
     partial.replace(folder / "state.jsonl.gz")
     return summary, files
 
@@ -222,11 +232,15 @@ def save_version(db: Session, project: Project, storage_root: Path, *, name: str
 class _Restorer:
     """Puts a version's rows back, one kind after another (each kind only points at earlier ones)."""
 
-    TABLES = {"class": AnnotationClass, "slide": Slide, "patch": Patch, "annotation": GeometryAnnotation, "suggestion": Suggestion}
+    TABLES = {
+        "class": AnnotationClass, "slide": Slide, "patch": Patch, "annotation": GeometryAnnotation, "suggestion": Suggestion,
+        "comment": Comment, "reply": Comment,
+    }  # fmt: skip
 
     def __init__(self, db: Session, project: Project, config: ProjectConfigVersion | None):
         self.db, self.project, self.config = db, project, config
         self.kind: str | None = None
+        self.format = FORMAT
         self.batch: list[dict] = []
         # Rows whose id is another project's by now, held back until their kind is in (the new id
         # must be above every id the version uses): (id it was saved with, row).
@@ -244,7 +258,8 @@ class _Restorer:
             self._end_kind()
             self.kind = kind
         if kind == "header":
-            if row.get("format", 1) > FORMAT:
+            self.format = row.get("format", 1)
+            if self.format > FORMAT:
                 raise VersionError("This version was saved by a newer release of the app; update the app to open it.")
         elif kind == "project":
             self.project.split_config = row.get("split_config")
@@ -262,6 +277,8 @@ class _Restorer:
 
     def finish(self) -> None:
         self._end_kind()
+        if self.format < 2:
+            carry_over_notes(self.db, self.project.id)
         self.project.class_aliases = self.aliases or None
 
     # -- one row of each kind: point it at this project's rows as they are now
@@ -319,6 +336,16 @@ class _Restorer:
         row["annotation_id"] = self._now("annotation", row.get("annotation_id"))
         row["decided_by_id"] = self._user(row.get("decided_by_id"))
         return row
+
+    def _comment(self, row: dict) -> dict:
+        row["slide_id"] = self._now("slide", row["slide_id"])
+        row["patch_id"] = self._now("patch", row.get("patch_id"))
+        row["annotation_id"] = self._now("annotation", row.get("annotation_id"))
+        row["parent_id"] = self._now("comment", row.get("parent_id"))
+        row["author_id"] = self._user(row.get("author_id"))
+        return row
+
+    _reply = _comment
 
     # -- writing
 
@@ -392,6 +419,7 @@ def switch_to(db: Session, project: Project, version: ProjectVersion, storage_ro
             assigned[member_id].add(file_path)
     try:
         db.execute(delete(ProjectMemberSlide).where(ProjectMemberSlide.slide_id.in_(slides)))
+        db.execute(delete(Comment).where(Comment.slide_id.in_(slides)))
         db.execute(delete(Suggestion).where(Suggestion.slide_id.in_(slides)))
         db.execute(delete(GeometryAnnotation).where(GeometryAnnotation.slide_id.in_(slides)))
         db.execute(delete(Patch).where(Patch.slide_id.in_(slides)))

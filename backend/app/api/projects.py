@@ -13,6 +13,7 @@ from app.models.user import ProjectMember, User
 from app.core.config import get_settings
 from app.database.session import get_db
 from app.models.annotation import GeometryAnnotation
+from app.models.comment import Comment
 from app.models.config_version import AnnotationClass, ProjectConfigVersion
 from app.models.patch import Patch
 from app.models.project import Project
@@ -132,6 +133,7 @@ def delete_project(project: Project = Depends(get_project_or_404), db: Session =
     # foreign_keys=ON then rejects the delete. Do it by hand instead of
     # relying on cascade ordering.
     if slide_ids:
+        db.query(Comment).filter(Comment.slide_id.in_(slide_ids)).delete(synchronize_session=False)
         db.query(GeometryAnnotation).filter(GeometryAnnotation.slide_id.in_(slide_ids)).delete(synchronize_session=False)
         db.query(Patch).filter(Patch.slide_id.in_(slide_ids)).delete(synchronize_session=False)
         db.query(Slide).filter(Slide.id.in_(slide_ids)).update(

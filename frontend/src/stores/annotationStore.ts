@@ -2,8 +2,9 @@ import type { GeometryType } from "../types/api";
 import { create } from "zustand";
 
 /** "pan" only exists on the whole-slide view, where it leaves the mouse to the viewer (drag to move around). */
+/** "comment" pins a comment to a spot of the whole slide. */
 /** "brush" paints areas: it makes freehand outlines, and adds to or cuts into the area shapes already there. */
-export type AnnotationTool = "pan" | "select" | "brush" | GeometryType;
+export type AnnotationTool = "pan" | "select" | "brush" | "comment" | GeometryType;
 export type SaveState = "idle" | "saving" | "saved" | "error";
 
 /** new: every stroke is a shape of its own; add: a stroke that starts on a shape grows that shape; erase: strokes are cut out of shapes. */

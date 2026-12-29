@@ -49,3 +49,9 @@ body {
 .patch-active-pulse {
   animation: patch-pulse 1.6s ease-in-out infinite;
 }
+
+/* The pointer is on a comment's mark on the slide, which is painted on a canvas and has no cursor of its own. */
+.over-comment,
+.over-comment * {
+  cursor: pointer !important;
+}

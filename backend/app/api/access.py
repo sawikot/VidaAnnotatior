@@ -4,7 +4,7 @@ Every data route (all routers but the sign-in ones) runs ``authorize``:
 
 1. there must be a signed-in, active user (else 401);
 2. the project the route touches -- found from ``project_id``, ``slide_id``, ``patch_id``,
-   ``annotation_id``, ``suggestion_id``, ``run_id`` or ``config_id`` in the path -- must be one the user may see: admins see
+   ``annotation_id``, ``comment_id``, ``suggestion_id``, ``run_id`` or ``config_id`` in the path -- must be one the user may see: admins see
    every project, everyone else the projects they are a member of (else 403);
    an annotator given only some of a project's slides reaches only those (else 403), and project-wide
    lists and exports show them only those (``visible_slides``);
@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.database.session import get_db
 from app.models.annotation import GeometryAnnotation
+from app.models.comment import Comment
 from app.models.config_version import ProjectConfigVersion
 from app.models.patch import Patch
 from app.models.slide import Slide
@@ -40,6 +41,11 @@ ANNOTATOR_WRITES = {
     ("DELETE", "/annotations/{annotation_id}"),
     ("PUT", "/slides/{slide_id}/active-grid"),
     ("POST", "/slides/{slide_id}/patches/label"),
+    # ...commenting (whose comments they may change or delete: api/comments.py)
+    ("POST", "/slides/{slide_id}/comments"),
+    ("POST", "/comments/{comment_id}/replies"),
+    ("PUT", "/comments/{comment_id}"),
+    ("DELETE", "/comments/{comment_id}"),
     # ...and asking a model for suggestions, and deciding on them.
     ("POST", "/patches/{patch_id}/suggest"),
     ("POST", "/patches/{patch_id}/suggestions/accept"),
@@ -111,6 +117,11 @@ def project_of(db: Session, params: dict) -> int | None:
         if row is None:
             raise missing("Annotation", params["annotation_id"])
         return row[0]
+    if "comment_id" in params:
+        row = db.query(Slide.project_id).join(Comment, Comment.slide_id == Slide.id).filter(Comment.id == int(params["comment_id"])).first()
+        if row is None:
+            raise missing("Comment", params["comment_id"])
+        return row[0]
     if "suggestion_id" in params:
         row = db.query(Slide.project_id).join(Suggestion, Suggestion.slide_id == Slide.id).filter(Suggestion.id == int(params["suggestion_id"])).first()
         if row is None:
@@ -142,6 +153,8 @@ def slide_of(db: Session, params: dict) -> int | None:
         row = db.query(Patch.slide_id).filter(Patch.id == int(params["patch_id"])).first()
     elif "annotation_id" in params:
         row = db.query(GeometryAnnotation.slide_id).filter(GeometryAnnotation.id == int(params["annotation_id"])).first()
+    elif "comment_id" in params:
+        row = db.query(Comment.slide_id).filter(Comment.id == int(params["comment_id"])).first()
     elif "suggestion_id" in params:
         row = db.query(Suggestion.slide_id).filter(Suggestion.id == int(params["suggestion_id"])).first()
     else:

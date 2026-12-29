@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { MaterialIcon } from "../components/MaterialIcon";
 import { Card } from "../components/primitives";
@@ -6,10 +6,13 @@ import { WsiViewer, type ViewportBbox } from "../features/viewer/WsiViewer";
 import { PatchGridOverlay } from "../features/viewer/PatchGridOverlay";
 import { getConfig, getSlide, listSlideAnnotations } from "../services/api";
 import { TissueMaskOutline } from "../features/tissue/TissueMaskOutline";
-import type { ConfigVersion, GeometryAnnotation, Slide } from "../types/api";
+import type { ConfigVersion, GeometryAnnotation, GeometryType, Slide } from "../types/api";
 import type { Point } from "../utils/coordinates";
-import { circleGeometry, isLineShape, shapeArea } from "../utils/shapes";
-import { ShapeMarkers, useViewCulling } from "../features/annotations/useViewCulling";
+import { isLineShape, shapeArea } from "../utils/shapes";
+import { colorByClass } from "../features/annotations/annotationStyle";
+import { ShapeCanvas } from "../features/annotations/ShapeCanvas";
+import type { ShapeStyle } from "../features/annotations/shapePainting";
+import { useViewCulling } from "../features/annotations/useViewCulling";
 
 import { useImageProjectRedirect } from "../features/images/useImageProjectRedirect";
 
@@ -58,6 +61,14 @@ export function FullOverviewPage() {
     [annotations, hiddenClasses],
   );
   const culled = useViewCulling(shown, bbox, scale, null);
+  const colorOf = useMemo(() => colorByClass(config?.annotation_classes ?? []), [config]);
+  const styleOf = useCallback(
+    (s: { type: GeometryType; class_id: number | null }): ShapeStyle => {
+      const opacity = opacities[s.class_id ?? -1] ?? 0.55;
+      return { color: colorOf(s.class_id), fillOpacity: opacity * 0.5, strokeOpacity: isLineShape(s.type) ? Math.max(opacity, 0.7) : 1 };
+    },
+    [colorOf, opacities],
+  );
 
   const totalAreaPx = useMemo(() => [...byClass.values()].reduce((s, v) => s + v.areaPx, 0), [byClass]);
   const mppFactor = (slide?.mpp_x ?? 0.25) * (slide?.mpp_y ?? 0.25);
@@ -92,48 +103,9 @@ export function FullOverviewPage() {
               <TissueMaskOutline slideId={sid} refreshKey={slide.tissue_mask_path} />
             )}
             {showGrid && <PatchGridOverlay slideId={sid} bbox={bbox} />}
-            {showAnnotations && <ShapeMarkers markers={culled.markers} classes={classes} size={culled.markerSize} />}
-            {showAnnotations &&
-              culled.detailed
-                .map(({ annotation: a }) => {
-                  const cls = classes.find((c) => c.id === a.class_id);
-                  const color = cls?.color_hex ?? "#94a3b8";
-                  const opacity = opacities[a.class_id ?? -1] ?? 0.55;
-                  if (a.type === "point") {
-                    const [x, y] = a.coordinates_level0[0];
-                    const r = (slide.width_l0 ?? 10000) * 0.002;
-                    return <circle key={a.id} cx={x} cy={y} r={r} fill={color} fillOpacity={opacity} stroke={color} />;
-                  }
-                  const strokeWidth = (slide.width_l0 ?? 10000) * 0.0006;
-                  if (isLineShape(a.type)) {
-                    return (
-                      <polyline
-                        key={a.id}
-                        points={a.coordinates_level0.map((p) => p.join(",")).join(" ")}
-                        fill="none"
-                        stroke={color}
-                        strokeOpacity={Math.max(opacity, 0.7)}
-                        strokeWidth={strokeWidth * 1.5}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    );
-                  }
-                  if (a.type === "circle") {
-                    const { cx, cy, r } = circleGeometry(a.coordinates_level0);
-                    return <circle key={a.id} cx={cx} cy={cy} r={r} fill={color} fillOpacity={opacity * 0.5} stroke={color} strokeWidth={strokeWidth} />;
-                  }
-                  return (
-                    <polygon
-                      key={a.id}
-                      points={a.coordinates_level0.map((p) => p.join(",")).join(" ")}
-                      fill={color}
-                      fillOpacity={opacity * 0.5}
-                      stroke={color}
-                      strokeWidth={(slide.width_l0 ?? 10000) * 0.0006}
-                    />
-                  );
-                })}
+            {showAnnotations && (
+              <ShapeCanvas box={culled.box} scale={culled.scale} shapes={culled.detailed} styleOf={styleOf} markers={culled.markers} markerSize={culled.markerSize} markerColor={colorOf} />
+            )}
           </WsiViewer>
         </div>
 

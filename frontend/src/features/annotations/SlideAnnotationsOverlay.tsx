@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { listSlideAnnotations } from "../../services/api";
 import type { AnnotationClass, GeometryAnnotation } from "../../types/api";
 import { toLevel0Shape } from "../../utils/slideProjection";
-import { ShapeLayer } from "./ShapeLayer";
-import { ShapeMarkers, useViewCulling } from "./useViewCulling";
+import { annotationStyle, colorByClass } from "./annotationStyle";
+import { ShapeCanvas } from "./ShapeCanvas";
+import type { LayerShape } from "./ShapeLayer";
+import { useViewCulling } from "./useViewCulling";
 import type { ViewportBbox } from "../viewer/WsiViewer";
-
-const nothing = () => {};
 
 /**
  * Every annotation of a slide (uploaded, drawn on the whole slide or in a patch), shown read-only over the
@@ -16,8 +16,6 @@ const nothing = () => {};
  */
 export function SlideAnnotationsOverlay({
   slideId,
-  width,
-  height,
   bbox,
   scale,
   classes,
@@ -26,8 +24,6 @@ export function SlideAnnotationsOverlay({
   visible = true,
 }: {
   slideId: number;
-  width: number;
-  height: number;
   bbox: ViewportBbox | null;
   scale: number;
   classes: AnnotationClass[];
@@ -52,24 +48,11 @@ export function SlideAnnotationsOverlay({
   );
   const culled = useViewCulling(shapes, bbox, scale, null);
 
+  const colorOf = useMemo(() => colorByClass(classes), [classes]);
+  const styleOf = useCallback((s: LayerShape) => annotationStyle(s, colorOf(s.class_id)), [colorOf]);
+
   if (!visible) return null;
   return (
-    <>
-      <ShapeMarkers markers={culled.markers} classes={classes} size={culled.markerSize} />
-      <ShapeLayer
-        width={width}
-        height={height}
-        scale={scale}
-        tool="pan"
-        shapes={shapes}
-        drawnShapes={culled.detailed}
-        classes={classes}
-        selectedId={null}
-        onSelect={nothing}
-        onShapeComplete={nothing}
-        onShapeEdit={nothing}
-        onDeleteSelected={nothing}
-      />
-    </>
+    <ShapeCanvas box={culled.box} scale={culled.scale} shapes={culled.detailed} styleOf={styleOf} markers={culled.markers} markerSize={culled.markerSize} markerColor={colorOf} />
   );
 }

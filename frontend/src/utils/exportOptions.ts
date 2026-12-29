@@ -40,6 +40,10 @@ export const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
 };
 
 export const CLASSIFICATION_FORMAT = "patch_classification";
+/** About slides, not patches: always one file for all of them, and there without any patches. */
+export const COMMENTS_FORMAT = "comments";
+/** Only comments are wanted: slides without patches can be exported too. */
+export const onlyComments = (formats: string[], o: ExportOptions) => formats.length > 0 && formats.every((f) => f === COMMENTS_FORMAT) && o.content !== "images";
 
 /** The patch-classification choices that differ from the defaults (other formats ignore them). */
 function addClassification(o: ExportOptions, params: URLSearchParams) {
@@ -93,6 +97,7 @@ export function summaryQuery(o: ExportOptions, formats?: string | string[], slid
   if (o.content === "images" && o.imageFormat !== DEFAULT_EXPORT_OPTIONS.imageFormat) params.set("image_format", o.imageFormat);
   if (o.grid && !gridProblem(o.grid)) params.set("grid", gridKey(o.grid));
   const list = typeof formats === "string" ? [formats] : (formats ?? []);
+  if (onlyComments(list, o)) params.set("format", COMMENTS_FORMAT);
   if (list.includes(CLASSIFICATION_FORMAT)) {
     params.set("format", list.join(","));
     addClassification(o, params);
@@ -105,6 +110,7 @@ export function summaryQuery(o: ExportOptions, formats?: string | string[], slid
 /** What a whole-project download arrives as -- the same rule the server applies. */
 export function projectDownloadKind(projectType: string | undefined, format: string, o: ExportOptions): "zip" | "file" {
   if (o.content === "images") return "zip";
+  if (format === COMMENTS_FORMAT) return "file";
   const combine = o.combine ?? projectType === "image";
   return combine && COMBINABLE_FORMATS.has(format) ? "file" : "zip";
 }
@@ -142,7 +148,7 @@ export function selectionQuery(o: ExportOptions, formats: string[], slides: numb
 /** What the export screen's download arrives as -- the same rule the server applies. */
 export function selectionDownloadKind(projectType: string | undefined, formats: string[], o: ExportOptions, slideCount: number): "zip" | "file" {
   if (o.content === "images" || formats.length !== 1 || o.split) return "zip"; // a split is one folder per set
-  if (slideCount === 1) return "file";
+  if (slideCount === 1 || formats[0] === COMMENTS_FORMAT) return "file";
   const combine = o.combine ?? projectType === "image";
   return combine && COMBINABLE_FORMATS.has(formats[0]) ? "file" : "zip";
 }

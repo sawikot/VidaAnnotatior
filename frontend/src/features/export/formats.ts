@@ -1,3 +1,5 @@
+import { COMMENTS_FORMAT } from "../../utils/exportOptions";
+
 export interface ExportFormat {
   id: string;
   name: string;
@@ -56,6 +58,14 @@ export const EXPORT_FORMATS: ExportFormat[] = [
     space: "Class folders",
     note: "labels.csv with one row per patch that has a class; with images, a ZIP of images/<class>/<name> ready for an image-folder dataset loader. The class is the patch's Patch Label, otherwise the drawn class covering at least the chosen share of the patch.",
   },
+  {
+    id: COMMENTS_FORMAT,
+    name: "Comments CSV",
+    desc: "What people wrote, and where",
+    ext: ".csv",
+    space: "Level-0 pixels",
+    note: "One row per comment and reply on the slide, a spot of it, a patch or an annotation: author, time, text, Level-0 place and whether it is resolved. Always every comment, whichever patches are chosen, and one file for all slides.",
+  },
 ];
 
 /** In an image project the dataset-level formats come back as one merged file for the whole
@@ -63,5 +73,5 @@ export const EXPORT_FORMATS: ExportFormat[] = [
 const MERGED_IN_IMAGE_PROJECTS = new Set(["coco", "patch_csv", "stats_csv", "patch_classification"]);
 
 export function isMergedExport(projectType: string | undefined, formatId: string): boolean {
-  return projectType === "image" && MERGED_IN_IMAGE_PROJECTS.has(formatId);
+  return formatId === COMMENTS_FORMAT || (projectType === "image" && MERGED_IN_IMAGE_PROJECTS.has(formatId));
 }

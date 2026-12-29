@@ -23,7 +23,10 @@ export const TOOLS: ToolDef[] = [
 /** Leaves the mouse to the view so a drag moves around the slide, or the patch in the patch view. */
 export const PAN_TOOL: ToolDef = { id: "pan", icon: "pan_tool", key: "H", label: "Pan (drag to move around; hold Space in any tool)" };
 
-export const HOTKEYS: Record<string, AnnotationTool> = Object.fromEntries([PAN_TOOL, ...TOOLS].map((t) => [t.key.toLowerCase(), t.id]));
+/** Whole-slide view only: a patch and its shapes are commented on where they are listed. */
+export const COMMENT_TOOL: ToolDef = { id: "comment", icon: "add_comment", key: "M", label: "Comment (click a spot on the slide)" };
+
+export const HOTKEYS: Record<string, AnnotationTool> = Object.fromEntries([PAN_TOOL, COMMENT_TOOL, ...TOOLS].map((t) => [t.key.toLowerCase(), t.id]));
 
 /** The project's configuration decides which drawing tools it offers; Select is always there. */
 export function visibleTools(enabledTools: string[] | undefined): ToolDef[] {

@@ -7,7 +7,10 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from app.models.comment import Comment
+from app.models.patch import Patch
 from app.models.slide import Slide
+from app.services.comments import note_texts
 from app.services.geometry import AREA_TYPES, LINE_TYPES, line_length, shape_area
 
 from .base import ExportData, Exporter, load_export_data
@@ -77,6 +80,7 @@ class PatchCSVExporter(Exporter):
         for ann in data.all_annotations:
             per_patch[ann.patch_id].append(ann)
 
+        written = note_texts(db, slide)  # the comments on each patch; a note from before them only where there are none
         rows = []
         for p in data.patches:
             anns = per_patch.get(p.id, [])
@@ -86,7 +90,7 @@ class PatchCSVExporter(Exporter):
             rows.append([
                 slide.filename, p.id, p.patch_index, p.x, p.y, p.width_l0, p.height_l0,
                 p.level, p.width, p.height, round(p.tissue_fraction, 4), p.status, p.patch_label, dominant,
-                len(anns) + len(pieces), len(pieces), p.unsure, p.flagged, p.excluded, p.reviewed_by, p.notes,
+                len(anns) + len(pieces), len(pieces), p.unsure, p.flagged, p.excluded, p.reviewed_by, written.get(p.id, p.notes),
             ])  # fmt: skip
         return to_csv(self.HEADER, rows)
 
@@ -223,6 +227,49 @@ class PatchClassificationExporter(Exporter):
                 f"images/{names.get(p.id, '')}", cls.name, cls.source, cls.coverage, slide.filename, p.id, p.patch_index,
                 p.x, p.y, p.width_l0, p.height_l0, p.level, p.width, p.height, p.patch_label,
             ])  # fmt: skip
+        return to_csv(self.HEADER, rows)
+
+    def merge(self, results: list[str]) -> str:
+        return merge_csv(results, self.HEADER)
+
+
+class CommentsCSVExporter(Exporter):
+    """One row per comment and reply: what it is on, where that is (Level-0; empty for comments on the
+    whole slide), who wrote it and whether it is resolved. A reply follows its comment, which it names
+    in ``reply_to``, and repeats its type and place."""
+
+    format_id = "comments"
+    content_type = "text/csv; charset=utf-8"
+    file_extension = "csv"
+    mergeable = True
+    bundle_name = "comments.csv"
+    about_slides = True
+
+    HEADER = [
+        "slide", "comment_id", "reply_to", "type", "level0_x", "level0_y", "width_level0", "height_level0",
+        "patch_id", "patch_index", "annotation_id", "original_removed", "author", "created_at", "text",
+        "resolved", "resolved_by", "resolved_at",
+    ]  # fmt: skip
+
+    def export(self, db: Session, slide: Slide, options: ExportOptions | None = None) -> str:  # noqa: ARG002
+        comments = db.query(Comment).filter(Comment.slide_id == slide.id).order_by(Comment.id).all()
+        replies: dict[int | None, list[Comment]] = defaultdict(list)
+        for c in comments:
+            replies[c.parent_id].append(c)
+        indexes = dict(db.query(Patch.id, Patch.patch_index).join(Comment, Comment.patch_id == Patch.id).filter(Comment.slide_id == slide.id))
+
+        def when(value) -> str | None:  # noqa: ANN001
+            return value.strftime("%Y-%m-%dT%H:%M:%SZ") if value else None
+
+        rows = []
+        for top in replies[None]:
+            gone = (top.kind == "patch" and top.patch_id is None) or (top.kind == "annotation" and top.annotation_id is None)
+            for c in (top, *replies[top.id]):
+                rows.append([
+                    slide.filename, c.id, c.parent_id, top.kind, top.x, top.y, top.width, top.height,
+                    top.patch_id, indexes.get(top.patch_id), top.annotation_id, gone, c.author or "Earlier note", when(c.created_at), c.text,
+                    top.resolved, top.resolved_by, when(top.resolved_at),
+                ])  # fmt: skip
         return to_csv(self.HEADER, rows)
 
     def merge(self, results: list[str]) -> str:
